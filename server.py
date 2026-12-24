@@ -70,6 +70,8 @@ def init_database():
                         id SERIAL PRIMARY KEY,
                         name TEXT NOT NULL UNIQUE,
                         password_hash TEXT NOT NULL,
+                        bio TEXT NOT NULL DEFAULT '',
+                        avatar_url TEXT,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                     );
                     CREATE TABLE IF NOT EXISTS wqmss_chats (
@@ -88,6 +90,8 @@ def init_database():
                     );
                 """)
                 cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS image_url TEXT")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS avatar_url TEXT")
     except psycopg.OperationalError as exc:
         print(f"Base de datos temporalmente no disponible: {exc}", flush=True)
 
@@ -100,9 +104,9 @@ def db_find_user_by_name(name):
         return None
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id, name, password_hash, created_at FROM wqmss_users WHERE lower(name)=lower(%s)", (name,))
+            cur.execute("SELECT id, name, password_hash, bio, avatar_url, created_at FROM wqmss_users WHERE lower(name)=lower(%s)", (name,))
             row = cur.fetchone()
-            return {"id": row[0], "name": row[1], "passwordHash": row[2], "createdAt": row[3].isoformat()} if row else None
+            return {"id": row[0], "name": row[1], "passwordHash": row[2], "bio": row[3] or "", "avatarUrl": row[4], "createdAt": row[5].isoformat()} if row else None
 
 
 def db_create_user(name, password_hash):
@@ -119,8 +123,8 @@ def db_create_user(name, password_hash):
 def db_users():
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id, name, created_at FROM wqmss_users ORDER BY name")
-            return [{"id": row[0], "name": row[1], "createdAt": row[2].isoformat()} for row in cur.fetchall()]
+            cur.execute("SELECT id, name, bio, avatar_url, created_at FROM wqmss_users ORDER BY name")
+            return [{"id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3], "createdAt": row[4].isoformat()} for row in cur.fetchall()]
 
 
 def db_get_or_create_chat(user_id, other_id):
@@ -187,6 +191,28 @@ def db_add_message(chat_id, user_id, text, image_url=None):
             return {"id": r[0], "chatId": chat_id, "senderId": r[1], "text": r[2], "imageUrl": r[3], "createdAt": r[4].isoformat()}
 
 
+def db_get_profile(user_id):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, name, bio, avatar_url, created_at FROM wqmss_users WHERE id=%s", (user_id,))
+            row = cur.fetchone()
+            return {"id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3], "createdAt": row[4].isoformat()} if row else None
+
+
+def db_update_profile(user_id, name, bio, avatar_url):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM wqmss_users WHERE lower(name)=lower(%s) AND id<>%s", (name, user_id))
+            if cur.fetchone():
+                return None
+            cur.execute(
+                "UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s WHERE id=%s RETURNING id, name, bio, avatar_url, created_at",
+                (name, bio[:160], avatar_url, user_id),
+            )
+            row = cur.fetchone()
+            return {"id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3], "createdAt": row[4].isoformat()}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "WQMSS/1.0"
 
@@ -236,6 +262,18 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 users = db_users() if DATABASE_URL else [{"id": u["id"], "name": u["name"]} for u in DATA["users"]]
                 self.send_json(200, users)
+            return
+        if url.path == "/api/profile":
+            user_id = int(parse_qs(url.query).get("userId", ["0"])[0])
+            if DATABASE_URL:
+                profile = db_get_profile(user_id)
+                if not profile:
+                    self.send_json(404, {"error": "Perfil no encontrado"})
+                    return
+                self.send_json(200, profile)
+            else:
+                user = next((u for u in DATA["users"] if u["id"] == user_id), None)
+                self.send_json(200, user or {"id": user_id, "name": "", "bio": "", "avatarUrl": None})
             return
         if url.path == "/api/conversations":
             user_id = int(parse_qs(url.query).get("userId", ["0"])[0])
@@ -306,10 +344,10 @@ class Handler(BaseHTTPRequestHandler):
                             if not verify_password(password, existing["passwordHash"]):
                                 self.send_json(401, {"error": "Nombre o contraseña incorrectos"})
                                 return
-                            self.send_json(200, {"id": existing["id"], "name": existing["name"]})
+                            self.send_json(200, {"id": existing["id"], "name": existing["name"], "bio": existing["bio"], "avatarUrl": existing["avatarUrl"]})
                             return
                         user = db_create_user(name, hash_password(password))
-                        self.send_json(200, {"id": user["id"], "name": user["name"]})
+                        self.send_json(200, {"id": user["id"], "name": user["name"], "bio": "", "avatarUrl": None})
                         return
                     existing = next((u for u in DATA["users"] if u["name"].casefold() == name.casefold()), None)
                     if existing:
@@ -320,6 +358,39 @@ class Handler(BaseHTTPRequestHandler):
                         DATA["users"].append(user)
                         save_data(DATA)
                     self.send_json(200, {"id": user["id"], "name": user["name"]})
+                return
+            if url.path == "/api/profile":
+                user_id = int(body["userId"])
+                name = str(body.get("name", "")).strip()
+                bio = str(body.get("bio", "")).strip()
+                avatar_url = str(body.get("avatarUrl", "")).strip()
+                if len(name) < 2:
+                    self.send_json(400, {"error": "Escribe al menos 2 letras."})
+                    return
+                if len(name) > 30:
+                    self.send_json(400, {"error": "El nombre es demasiado largo."})
+                    return
+                if avatar_url and (not avatar_url.startswith("data:image/") or len(avatar_url) > 3500000):
+                    self.send_json(400, {"error": "Selecciona una imagen válida menor de 2.5 MB."})
+                    return
+                with lock:
+                    if DATABASE_URL:
+                        profile = db_update_profile(user_id, name, bio, avatar_url or None)
+                        if not profile:
+                            self.send_json(409, {"error": "Ese nombre ya está en uso"})
+                            return
+                        self.send_json(200, profile)
+                    else:
+                        user = next((u for u in DATA["users"] if u["id"] == user_id), None)
+                        if not user:
+                            self.send_json(404, {"error": "Perfil no encontrado"})
+                            return
+                        if any(u["id"] != user_id and u["name"].casefold() == name.casefold() for u in DATA["users"]):
+                            self.send_json(409, {"error": "Ese nombre ya está en uso"})
+                            return
+                        user.update({"name": name, "bio": bio, "avatarUrl": avatar_url or None})
+                        save_data(DATA)
+                        self.send_json(200, user)
                 return
             if url.path == "/api/chats":
                 user_id = int(body["userId"])
