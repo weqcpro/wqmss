@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2563eb">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <title>WQMSS</title>
+  <style>
+    :root{--bg:#f6f7fb;--card:#fff;--ink:#17171c;--muted:#777783;--line:#e8e8ee;--blue:#2563eb}
+    *{box-sizing:border-box} body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font-family:Segoe UI,Arial,sans-serif}
+    button,input{font:inherit} button{cursor:pointer}.hidden{display:none!important}
+    .auth{min-height:100vh;display:grid;place-items:center;padding:20px}.card{width:min(390px,100%);background:var(--card);border:1px solid var(--line);border-radius:22px;padding:32px;box-shadow:0 15px 40px #1b1b2d12}
+    h1.logo{font-family:Georgia,serif;font-size:38px;text-align:center;margin:0 0 6px}p{text-align:center;color:var(--muted)}
+    label{display:block;font-weight:700;font-size:13px;margin:14px 0 7px}input{width:100%;height:48px;border:1px solid var(--line);border-radius:12px;padding:0 14px;outline:none;background:#fbfbfd}
+    input:focus{border-color:#aab6d9;box-shadow:0 0 0 3px #2563eb12}.primary{width:100%;height:48px;border:0;border-radius:12px;margin-top:14px;background:linear-gradient(135deg,#2563eb,#7c3aed);color:white;font-weight:800}
+    .error{min-height:19px;color:#dc2626;font-size:13px;margin-top:8px;text-align:center}
+    .app{min-height:100vh;display:grid;grid-template-columns:220px 1fr}.sidebar{position:sticky;top:0;height:100vh;background:white;border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column}
+    .side-logo{font-family:Georgia,serif;font-size:27px;margin:4px 9px 26px}.nav{display:grid;gap:7px}.nav button,.logout{height:46px;border:0;border-radius:11px;background:transparent;text-align:left;padding:0 12px;color:var(--ink);font-weight:700}.nav button:hover,.nav button.active{background:#f1f3f8}.nav button span{display:inline-block;width:26px}.logout{margin-top:auto;color:var(--muted)}
+    main{min-width:0}.topbar{height:70px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;background:white;border-bottom:1px solid var(--line)}.topbar h2{font-size:20px;margin:0}.me{display:flex;gap:9px;align-items:center;font-weight:800}
+    .avatar{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#ec4899,#8b5cf6);color:white;font-weight:900;flex:none}.avatar.small{width:32px;height:32px;font-size:12px}.avatar.big{width:68px;height:68px;font-size:21px;margin:0 auto 9px}
+    .content{max-width:1050px;margin:auto;padding:24px}.search{position:relative;margin-bottom:18px}.search input{height:52px;padding-left:43px;background:white}.search span{position:absolute;left:15px;top:13px;color:var(--muted);font-size:20px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:13px}.person{background:white;border:1px solid var(--line);border-radius:15px;padding:17px;text-align:center}.person strong{display:block}.person small{color:var(--muted)}.person button{margin-top:12px;height:38px;border:0;border-radius:9px;background:#eff4ff;color:#2457c5;font-weight:800;padding:0 13px}.empty{text-align:center;color:var(--muted);grid-column:1/-1;padding:38px}
+    .chat-layout{height:calc(100vh - 118px);min-height:480px;display:grid;grid-template-columns:270px 1fr;background:white;border:1px solid var(--line);border-radius:17px;overflow:hidden}.conversations{border-right:1px solid var(--line);overflow-y:auto}.conversations h3{margin:0;padding:17px;border-bottom:1px solid var(--line)}
+    .conversation{width:100%;border:0;background:white;min-height:68px;padding:9px 13px;display:flex;align-items:center;gap:9px;text-align:left;color:var(--ink)}.conversation:hover,.conversation.active{background:#f5f7fb}.conversation div:last-child{min-width:0}.conversation strong,.conversation small{display:block}.conversation small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px}
+    .chat{min-width:0;display:grid;grid-template-rows:64px 1fr 72px}.chat-header{display:flex;align-items:center;gap:9px;border-bottom:1px solid var(--line);padding:0 15px;font-weight:800}.messages{overflow-y:auto;padding:16px;background:#fbfbfd}.row{display:flex;margin:7px 0}.row.mine{justify-content:flex-end}.bubble{max-width:68%;background:#eceef3;border-radius:15px 15px 15px 4px;padding:10px 12px;word-break:break-word}.row.mine .bubble{background:var(--blue);color:white;border-radius:15px 15px 4px 15px}.chat-empty{height:100%;display:grid;place-items:center;color:var(--muted);text-align:center}
+    .composer{display:flex;align-items:center;gap:9px;border-top:1px solid var(--line);padding:11px}.composer input{flex:1}.send{width:48px;height:48px;border:0;border-radius:50%;background:var(--blue);color:white}
+    .admin-list{display:grid;gap:8px}.admin-user{display:flex;align-items:center;gap:10px;background:white;border:1px solid var(--line);border-radius:12px;padding:10px}.admin-user div{flex:1}.admin-user small{color:var(--muted);display:block}
+    .modal-bg{position:fixed;z-index:30;inset:0;background:#0f172a73;display:grid;place-items:center;padding:20px}.modal{width:min(420px,100%);background:white;border-radius:17px;padding:23px}.modal h3{margin:0}.modal p{text-align:left}.modal-actions{display:flex;gap:8px}.modal-actions button{flex:1;height:44px;border:0;border-radius:10px;font-weight:800}.cancel{background:#f1f2f5}.confirm{background:var(--blue);color:white}
+    @media(max-width:760px){.app{grid-template-columns:1fr;padding-bottom:66px}.sidebar{position:fixed;z-index:10;bottom:0;top:auto;width:100%;height:66px;border:0;border-top:1px solid var(--line);padding:8px}.side-logo,.logout{display:none}.nav{grid-template-columns:repeat(4,1fr);width:100%}.nav button{text-align:center;padding:0}.nav button span{display:block;width:auto;margin:0}.topbar{height:62px;padding:0 14px}.content{padding:16px 12px}.chat-layout{height:calc(100vh - 158px);grid-template-columns:78px 1fr}.conversations h3{font-size:11px;text-align:center;padding:13px 4px}.conversation{justify-content:center;padding:9px 0}.conversation div:last-child{display:none}.bubble{max-width:82%}}
+  </style>
+</head>
+<body>
+  <section id="auth" class="auth">
+    <div class="card"><h1 class="logo">WQMSS</h1><p>Escribe tu nombre para entrar</p>
+      <form id="register"><label for="name">Tu nombre</label><input id="name" maxlength="30" autocomplete="name" required><button class="primary">Entrar</button><div id="authError" class="error"></div></form>
+    </div>
+  </section>
+  <section id="app" class="app hidden">
+    <aside class="sidebar"><div class="side-logo">WQMSS</div><nav class="nav"><button class="active" data-view="people"><span>⌂</span>Inicio</button><button data-view="search"><span>⌕</span>Buscar</button><button data-view="chat"><span>◉</span>Mensajes</button><button data-view="admin"><span>♙</span>Admin</button></nav><button class="logout" id="logout">Cerrar sesión</button></aside>
+    <main><header class="topbar"><h2 id="title">Inicio</h2><div class="me"><span id="myName"></span><div id="myAvatar" class="avatar small"></div></div></header>
+      <div class="content">
+        <section id="peopleView" class="view"><div class="search"><span>⌕</span><input id="quickSearch" placeholder="Buscar persona"></div><div id="peopleGrid" class="grid"></div></section>
+        <section id="searchView" class="view hidden"><div class="search"><span>⌕</span><input id="searchInput" placeholder="Escribe un nombre"></div><div id="searchGrid" class="grid"></div></section>
+        <section id="chatView" class="view hidden"><div class="chat-layout"><aside class="conversations"><h3>Conversaciones</h3><div id="conversationList"></div></aside><div class="chat"><div id="chatHeader" class="chat-header">Selecciona una conversación</div><div id="messages" class="messages"><div class="chat-empty">Busca una persona y empieza a hablar</div></div><form id="composer" class="composer hidden"><input id="messageInput" maxlength="500" autocomplete="off" placeholder="Escribe un mensaje"><button class="send">➤</button></form></div></div></section>
+        <section id="adminView" class="view hidden"><h3>Panel de administrador</h3><p style="text-align:left">Introduce la clave para ver los usuarios registrados.</p><button id="openAdmin" class="primary" style="max-width:420px">Ver registros</button><div id="adminPanel" class="hidden"><h3 id="registeredCount"></h3><div id="adminList" class="admin-list"></div></div></section>
+      </div>
+    </main>
+  </section>
+  <div id="modal" class="modal-bg hidden"><div class="modal"><h3>Acceso de administrador</h3><p>Escribe la clave de acceso.</p><input id="adminKey" type="password"><div id="adminError" class="error"></div><div class="modal-actions"><button id="closeAdmin" class="cancel">Cancelar</button><button id="confirmAdmin" class="confirm">Entrar</button></div></div></div>
+  <script>
+    const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    let current=JSON.parse(sessionStorage.getItem("wqmss_user")||"null"), users=[], activeChat=null, adminKey="";
+    const initials=n=>n.trim().split(/\s+/).slice(0,2).map(x=>x[0]?.toUpperCase()).join("");
+    async function api(path,options={}){const r=await fetch(path,{headers:{"Content-Type":"application/json"},...options});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Error del servidor");return d}
+    async function loadUsers(){users=await api("/api/users");renderPeople();renderSearch()}
+    function showApp(){if(!current)return;$("#auth").classList.add("hidden");$("#app").classList.remove("hidden");$("#myName").textContent=current.name;$("#myAvatar").textContent=initials(current.name);loadUsers();loadConversations()}
+    $("#register").addEventListener("submit",async e=>{e.preventDefault();const name=$("#name").value.trim().replace(/\s+/g," ");if(name.length<2)return $("#authError").textContent="Escribe al menos 2 letras.";try{current=await api("/api/register",{method:"POST",body:JSON.stringify({name})});sessionStorage.setItem("wqmss_user",JSON.stringify(current));$("#authError").textContent="";showApp()}catch(x){$("#authError").textContent=x.message}});
+    $("#logout").onclick=()=>{current=null;sessionStorage.removeItem("wqmss_user");$("#app").classList.add("hidden");$("#auth").classList.remove("hidden")};
+    document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>switchView(b.dataset.view));
+    function switchView(v){document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));document.querySelectorAll(".view").forEach(x=>x.classList.add("hidden"));$("#title").textContent={people:"Inicio",search:"Buscar personas",chat:"Mensajes",admin:"Administrador"}[v];$("#"+v+"View").classList.remove("hidden");if(v==="people")renderPeople();if(v==="search")renderSearch();if(v==="chat")loadConversations()}
+    function card(u){return `<article class="person"><div class="avatar big">${esc(initials(u.name))}</div><strong>${esc(u.name)}</strong><small>Registrado</small><button data-chat="${u.id}">Enviar mensaje</button></article>`}
+    function renderPeople(q=""){const visibleUsers=users.filter(u=>u.id!==current?.id&&u.name.toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,"es"));$("#peopleGrid").innerHTML=visibleUsers.length?visibleUsers.map(card).join(""):'<div class="empty">No hay personas registradas.</div>';bindCards()}
+    function renderSearch(q=""){const visibleUsers=users.filter(u=>u.id!==current?.id&&u.name.toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,"es"));$("#searchGrid").innerHTML=visibleUsers.length?visibleUsers.map(card).join(""):'<div class="empty">No se encontró ninguna persona.</div>';bindCards()}
+    $("#quickSearch").oninput=e=>renderPeople(e.target.value);$("#searchInput").oninput=e=>renderSearch(e.target.value);
+    function bindCards(){document.querySelectorAll("[data-chat]").forEach(b=>b.onclick=()=>openChat(Number(b.dataset.chat)))}
+    async function openChat(otherId){const chat=await api("/api/chats",{method:"POST",body:JSON.stringify({userId:current.id,otherId})});activeChat=chat.id;switchView("chat");loadConversations();loadMessages()}
+    async function loadConversations(){if(!current)return;const chats=await api("/api/conversations?userId="+encodeURIComponent(current.id));$("#conversationList").innerHTML=chats.map(c=>`<button class="conversation ${c.id===activeChat?"active":""}" data-chat-id="${c.id}"><div class="avatar small">${esc(initials(c.otherName))}</div><div><strong>${esc(c.otherName)}</strong><small>${esc(c.lastMessage||"Inicia la conversación")}</small></div></button>`).join("")||'<div class="empty">Sin mensajes</div>';document.querySelectorAll("[data-chat-id]").forEach(b=>b.onclick=()=>{activeChat=Number(b.dataset.chatId);loadConversations();loadMessages()})}
+    async function loadMessages(){if(!activeChat)return;const chat=await api("/api/messages?chatId="+activeChat+"&userId="+current.id);$("#chatHeader").innerHTML=`<div class="avatar small">${esc(initials(chat.otherName))}</div>${esc(chat.otherName)}`;$("#composer").classList.remove("hidden");$("#messages").innerHTML=chat.messages.length?chat.messages.map(m=>`<div class="row ${m.senderId===current.id?"mine":""}"><div class="bubble">${esc(m.text)}</div></div>`).join(""):'<div class="chat-empty">Aún no hay mensajes</div>';$("#messages").scrollTop=$("#messages").scrollHeight}
+    $("#composer").onsubmit=async e=>{e.preventDefault();const text=$("#messageInput").value.trim();if(!text||!activeChat)return;await api("/api/messages",{method:"POST",body:JSON.stringify({chatId:activeChat,userId:current.id,text})});$("#messageInput").value="";loadMessages();loadConversations()};
+    setInterval(()=>{if(current&&$("#chatView").classList.contains("hidden")===false){loadConversations();loadMessages()}},2500);
+    $("#openAdmin").onclick=()=>{if(!$("#adminPanel").classList.contains("hidden"))return loadAdmin();$("#modal").classList.remove("hidden");setTimeout(()=>$("#adminKey").focus(),50)};
+    $("#closeAdmin").onclick=()=>$("#modal").classList.add("hidden");$("#adminKey").onkeydown=e=>{if(e.key==="Enter")confirmAdmin()};
+    $("#confirmAdmin").onclick=confirmAdmin;
+    async function confirmAdmin(){try{await api("/api/admin",{method:"POST",body:JSON.stringify({key:$("#adminKey").value})});adminKey=$("#adminKey").value;$("#modal").classList.add("hidden");loadAdmin()}catch(x){$("#adminError").textContent=x.message}}
+    async function loadAdmin(){if(!adminKey)return;const d=await api("/api/admin/users?key="+encodeURIComponent(adminKey));$("#adminPanel").classList.remove("hidden");$("#registeredCount").textContent=d.users.length+(d.users.length===1?" persona registrada":" personas registradas");$("#adminList").innerHTML=d.users.map(u=>`<div class="admin-user"><div class="avatar small">${esc(initials(u.name))}</div><div><strong>${esc(u.name)}</strong><small>Registrado: ${esc(u.createdAt)}</small></div></div>`).join("")||'<div class="empty">Todavía no hay registros.</div>'}
+    if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+    if(current)showApp();
+  </script>
+</body>
+</html>

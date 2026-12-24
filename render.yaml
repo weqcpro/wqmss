@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: wqmss
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: WQMSS_PORT
+        value: 8080
+      - key: WQMSS_ADMIN_KEY
+        generateValue: true
