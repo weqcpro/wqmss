@@ -601,6 +601,7 @@ class Handler(BaseHTTPRequestHandler):
                         if not user:
                             self.send_json(409, {"error": "No se pudo crear la cuenta."})
                             return
+                        db_set_presence(user["id"], True)
                         self.send_json(200, {
                             "id": user["id"],
                             "name": user["name"],
@@ -643,6 +644,7 @@ class Handler(BaseHTTPRequestHandler):
                         if not user or not verify_password(password, user["passwordHash"]):
                             self.send_json(401, {"error": "Usuario/correo o contraseña incorrectos."})
                             return
+                        db_set_presence(user["id"], True)
                         self.send_json(200, {
                             "id": user["id"],
                             "name": user["name"],
