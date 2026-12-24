@@ -90,6 +90,8 @@ def init_database():
                     );
                 """)
                 cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS image_url TEXT")
+                cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ")
+                cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS avatar_url TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS is_online BOOLEAN NOT NULL DEFAULT FALSE")
@@ -250,8 +252,27 @@ def db_chat_messages(chat_id, user_id):
             row = cur.fetchone()
             if not row or user_id not in row:
                 return None
-            cur.execute("SELECT id, sender_id, text, image_url, created_at FROM wqmss_messages WHERE chat_id=%s ORDER BY id", (chat_id,))
-            messages = [{"id": r[0], "senderId": r[1], "text": r[2], "imageUrl": r[3], "createdAt": r[4].isoformat()} for r in cur.fetchall()]
+            cur.execute("""
+                UPDATE wqmss_messages
+                SET delivered_at=COALESCE(delivered_at, now()),
+                    read_at=COALESCE(read_at, now())
+                WHERE chat_id=%s AND sender_id<>%s
+            """, (chat_id, user_id))
+            cur.execute("""
+                SELECT id, sender_id, text, image_url, delivered_at, read_at, created_at
+                FROM wqmss_messages
+                WHERE chat_id=%s
+                ORDER BY id
+            """, (chat_id,))
+            messages = [{
+                "id": r[0],
+                "senderId": r[1],
+                "text": r[2],
+                "imageUrl": r[3],
+                "deliveredAt": r[4].isoformat() if r[4] else None,
+                "readAt": r[5].isoformat() if r[5] else None,
+                "createdAt": r[6].isoformat()
+            } for r in cur.fetchall()]
             other_id = row[1] if row[0] == user_id else row[0]
             cur.execute("SELECT name, is_online, last_seen_at FROM wqmss_users WHERE id=%s", (other_id,))
             other = cur.fetchone()
@@ -275,7 +296,26 @@ def db_add_message(chat_id, user_id, text, image_url=None):
                 (chat_id, user_id, text[:500], image_url),
             )
             r = cur.fetchone()
-            return {"id": r[0], "chatId": chat_id, "senderId": r[1], "text": r[2], "imageUrl": r[3], "createdAt": r[4].isoformat()}
+            recipient_id = row[1] if row[0] == user_id else row[0]
+            cur.execute("SELECT is_online, last_seen_at FROM wqmss_users WHERE id=%s", (recipient_id,))
+            recipient = cur.fetchone()
+            recipient_online = bool(recipient and recipient[0] and recipient[1])
+            if recipient_online:
+                recipient_online = (datetime.now(timezone.utc) - recipient[1]).total_seconds() < 90
+            if recipient_online:
+                cur.execute("UPDATE wqmss_messages SET delivered_at=now() WHERE id=%s", (r[0],))
+            cur.execute("SELECT delivered_at, read_at FROM wqmss_messages WHERE id=%s", (r[0],))
+            status_row = cur.fetchone()
+            return {
+                "id": r[0],
+                "chatId": chat_id,
+                "senderId": r[1],
+                "text": r[2],
+                "imageUrl": r[3],
+                "deliveredAt": status_row[0].isoformat() if status_row[0] else None,
+                "readAt": status_row[1].isoformat() if status_row[1] else None,
+                "createdAt": r[4].isoformat()
+            }
 
 
 def db_get_profile(user_id):
@@ -439,6 +479,14 @@ class Handler(BaseHTTPRequestHandler):
                 other_id = next((member for member in chat["members"] if member != user_id), None)
                 other = next((u for u in DATA["users"] if u["id"] == other_id), None)
                 messages = [m for m in DATA["messages"] if m["chatId"] == chat_id]
+                now_iso=datetime.now(timezone.utc).isoformat()
+                for message in messages:
+                    if message["senderId"] != user_id:
+                        if not message.get("deliveredAt"):
+                            message["deliveredAt"] = now_iso
+                        if not message.get("readAt"):
+                            message["readAt"] = now_iso
+                save_data(DATA)
                 self.send_json(200, {
                     "otherName": other["name"] if other else "Usuario",
                     "messages": messages,
@@ -587,7 +635,20 @@ class Handler(BaseHTTPRequestHandler):
                     if not chat or user_id not in chat["members"]:
                         self.send_json(403, {"error": "Sin acceso a esta conversación"})
                         return
-                    message = {"id": DATA["nextMessage"], "chatId": chat_id, "senderId": user_id, "text": text[:500], "imageUrl": image_url or None, "createdAt": datetime.now(timezone.utc).isoformat()}
+                    recipient_id = next((member for member in chat["members"] if member != user_id), None)
+                    recipient = next((u for u in DATA["users"] if u["id"] == recipient_id), None)
+                    message = {
+                        "id": DATA["nextMessage"],
+                        "chatId": chat_id,
+                        "senderId": user_id,
+                        "text": text[:500],
+                        "imageUrl": image_url or None,
+                        "deliveredAt": None,
+                        "readAt": None,
+                        "createdAt": datetime.now(timezone.utc).isoformat()
+                    }
+                    if recipient and recipient.get("isOnline"):
+                        message["deliveredAt"] = datetime.now(timezone.utc).isoformat()
                     DATA["nextMessage"] += 1
                     DATA["messages"].append(message)
                     save_data(DATA)
