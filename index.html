@@ -138,7 +138,7 @@
           if(!identifier||password.length<6)return $("#authError").textContent="Completa tus datos.";
           current=await api("/api/login",{method:"POST",body:JSON.stringify({identifier,password})});
         }else if(authMode==="register"){
-          const name=$("#name").value.trim().replace(/\s+/g," "),email=$("#email").value.trim().toLower(),password=$("#password").value;
+          const name=$("#name").value.trim().replace(/\s+/g," "),email=$("#email").value.trim().toLowerCase(),password=$("#password").value;
           if(name.length<2)return $("#authError").textContent="Escribe al menos 2 letras.";
           if(!email.includes("@"))return $("#authError").textContent="Escribe un correo válido.";
           if(password.length<6)return $("#authError").textContent="La contraseña debe tener al menos 6 caracteres.";
@@ -150,7 +150,7 @@
           $("#password").value="";
           return;
         }else{
-          const email=$("#email").value.trim().toLower(),recoveryCode=$("#recoveryCode").value.trim(),password=$("#newPassword").value;
+          const email=$("#email").value.trim().toLowerCase(),recoveryCode=$("#recoveryCode").value.trim(),password=$("#newPassword").value;
           if(!email.includes("@")||recoveryCode.length<8)return $("#authError").textContent="Completa correo y código.";
           if(password.length<6)return $("#authError").textContent="La nueva contraseña debe tener al menos 6 caracteres.";
           await api("/api/recover",{method:"POST",body:JSON.stringify({email,recoveryCode,password})});
