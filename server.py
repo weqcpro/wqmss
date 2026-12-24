@@ -1,6 +1,8 @@
 import json
 import os
 import threading
+import hashlib
+import secrets
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +38,143 @@ def save_data(data):
 
 
 DATA = load_data()
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+
+try:
+    import psycopg
+except ImportError:
+    psycopg = None
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
+    return f"{salt}${digest}"
+
+
+def verify_password(password, stored):
+    if not stored or "$" not in stored:
+        return False
+    salt, expected = stored.split("$", 1)
+    return secrets.compare_digest(hash_password(password, salt).split("$", 1)[1], expected)
+
+
+def init_database():
+    if not DATABASE_URL or psycopg is None:
+        return
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS wqmss_users (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                CREATE TABLE IF NOT EXISTS wqmss_chats (
+                    id SERIAL PRIMARY KEY,
+                    user1_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                    user2_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                    UNIQUE(user1_id, user2_id)
+                );
+                CREATE TABLE IF NOT EXISTS wqmss_messages (
+                    id SERIAL PRIMARY KEY,
+                    chat_id INTEGER NOT NULL REFERENCES wqmss_chats(id),
+                    sender_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                    text TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+            """)
+
+
+init_database()
+
+
+def db_find_user_by_name(name):
+    if not DATABASE_URL or psycopg is None:
+        return None
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, name, password_hash, created_at FROM wqmss_users WHERE lower(name)=lower(%s)", (name,))
+            row = cur.fetchone()
+            return {"id": row[0], "name": row[1], "passwordHash": row[2], "createdAt": row[3].isoformat()} if row else None
+
+
+def db_create_user(name, password_hash):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO wqmss_users(name, password_hash) VALUES (%s, %s) RETURNING id, name, created_at",
+                (name, password_hash),
+            )
+            row = cur.fetchone()
+            return {"id": row[0], "name": row[1], "createdAt": row[2].isoformat()}
+
+
+def db_users():
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, name, created_at FROM wqmss_users ORDER BY name")
+            return [{"id": row[0], "name": row[1], "createdAt": row[2].isoformat()} for row in cur.fetchall()]
+
+
+def db_get_or_create_chat(user_id, other_id):
+    first, second = sorted((user_id, other_id))
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO wqmss_chats(user1_id, user2_id) VALUES (%s,%s) "
+                "ON CONFLICT (user1_id, user2_id) DO UPDATE SET id=wqmss_chats.id "
+                "RETURNING id",
+                (first, second),
+            )
+            return cur.fetchone()[0]
+
+
+def db_conversations(user_id):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT c.id,
+                       u.id,
+                       u.name,
+                       (SELECT text FROM wqmss_messages m WHERE m.chat_id=c.id ORDER BY m.id DESC LIMIT 1)
+                FROM wqmss_chats c
+                JOIN wqmss_users u ON u.id = CASE WHEN c.user1_id=%s THEN c.user2_id ELSE c.user1_id END
+                WHERE c.user1_id=%s OR c.user2_id=%s
+                ORDER BY c.id DESC
+            """, (user_id, user_id, user_id))
+            return [{"id": row[0], "otherId": row[1], "otherName": row[2], "lastMessage": row[3] or ""} for row in cur.fetchall()]
+
+
+def db_chat_messages(chat_id, user_id):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT user1_id, user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
+            row = cur.fetchone()
+            if not row or user_id not in row:
+                return None
+            cur.execute("SELECT id, sender_id, text, created_at FROM wqmss_messages WHERE chat_id=%s ORDER BY id", (chat_id,))
+            messages = [{"id": r[0], "senderId": r[1], "text": r[2], "createdAt": r[3].isoformat()} for r in cur.fetchall()]
+            other_id = row[1] if row[0] == user_id else row[0]
+            cur.execute("SELECT name FROM wqmss_users WHERE id=%s", (other_id,))
+            other = cur.fetchone()
+            return {"otherName": other[0] if other else "Usuario", "messages": messages}
+
+
+def db_add_message(chat_id, user_id, text):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT user1_id, user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
+            row = cur.fetchone()
+            if not row or user_id not in row:
+                return None
+            cur.execute(
+                "INSERT INTO wqmss_messages(chat_id, sender_id, text) VALUES (%s,%s,%s) RETURNING id, sender_id, text, created_at",
+                (chat_id, user_id, text[:500]),
+            )
+            r = cur.fetchone()
+            return {"id": r[0], "chatId": chat_id, "senderId": r[1], "text": r[2], "createdAt": r[3].isoformat()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -85,11 +224,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/users":
             with lock:
-                self.send_json(200, [{"id": u["id"], "name": u["name"]} for u in DATA["users"]])
+                users = db_users() if DATABASE_URL else [{"id": u["id"], "name": u["name"]} for u in DATA["users"]]
+                self.send_json(200, users)
             return
         if url.path == "/api/conversations":
             user_id = int(parse_qs(url.query).get("userId", ["0"])[0])
             with lock:
+                if DATABASE_URL:
+                    self.send_json(200, db_conversations(user_id))
+                    return
                 chats = [c for c in DATA["chats"] if user_id in c["members"]]
                 result = []
                 for chat in chats:
@@ -106,6 +249,13 @@ class Handler(BaseHTTPRequestHandler):
             chat_id = int(params.get("chatId", ["0"])[0])
             user_id = int(params.get("userId", ["0"])[0])
             with lock:
+                if DATABASE_URL:
+                    chat = db_chat_messages(chat_id, user_id)
+                    if not chat:
+                        self.send_json(403, {"error": "Sin acceso a esta conversación"})
+                        return
+                    self.send_json(200, chat)
+                    return
                 chat = next((c for c in DATA["chats"] if c["id"] == chat_id), None)
                 if not chat or user_id not in chat["members"]:
                     self.send_json(403, {"error": "Sin acceso a esta conversación"})
@@ -121,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(401, {"error": "Clave incorrecta"})
                 return
             with lock:
-                users = [{"id": u["id"], "name": u["name"], "createdAt": u["createdAt"]} for u in DATA["users"]]
+                users = db_users() if DATABASE_URL else [{"id": u["id"], "name": u["name"], "createdAt": u["createdAt"]} for u in DATA["users"]]
                 self.send_json(200, {"users": users})
             return
         self.send_error(404)
@@ -132,10 +282,25 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
             if url.path == "/api/register":
                 name = str(body.get("name", "")).strip()
+                password = str(body.get("password", ""))
                 if len(name) < 2:
                     self.send_json(400, {"error": "Escribe al menos 2 letras."})
                     return
+                if len(password) < 6:
+                    self.send_json(400, {"error": "La contraseña debe tener al menos 6 caracteres."})
+                    return
                 with lock:
+                    if DATABASE_URL:
+                        existing = db_find_user_by_name(name)
+                        if existing:
+                            if not verify_password(password, existing["passwordHash"]):
+                                self.send_json(401, {"error": "Nombre o contraseña incorrectos"})
+                                return
+                            self.send_json(200, {"id": existing["id"], "name": existing["name"]})
+                            return
+                        user = db_create_user(name, hash_password(password))
+                        self.send_json(200, {"id": user["id"], "name": user["name"]})
+                        return
                     existing = next((u for u in DATA["users"] if u["name"].casefold() == name.casefold()), None)
                     if existing:
                         user = existing
@@ -150,6 +315,10 @@ class Handler(BaseHTTPRequestHandler):
                 user_id = int(body["userId"])
                 other_id = int(body["otherId"])
                 with lock:
+                    if DATABASE_URL:
+                        chat_id = db_get_or_create_chat(user_id, other_id)
+                        self.send_json(200, {"id": chat_id})
+                        return
                     chat = next((c for c in DATA["chats"] if set(c["members"]) == {user_id, other_id}), None)
                     if not chat:
                         chat = {"id": DATA["nextChat"], "members": [user_id, other_id]}
@@ -166,6 +335,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(400, {"error": "El mensaje está vacío"})
                     return
                 with lock:
+                    if DATABASE_URL:
+                        message = db_add_message(chat_id, user_id, text)
+                        if not message:
+                            self.send_json(403, {"error": "Sin acceso a esta conversación"})
+                            return
+                        self.send_json(200, message)
+                        return
                     chat = next((c for c in DATA["chats"] if c["id"] == chat_id), None)
                     if not chat or user_id not in chat["members"]:
                         self.send_json(403, {"error": "Sin acceso a esta conversación"})

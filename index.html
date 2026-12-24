@@ -34,7 +34,7 @@
 <body>
   <section id="auth" class="auth">
     <div class="card"><h1 class="logo">WQMSS</h1><p>Escribe tu nombre para entrar</p>
-      <form id="register"><label for="name">Tu nombre</label><input id="name" maxlength="30" autocomplete="name" required><button class="primary">Entrar</button><div id="authError" class="error"></div></form>
+      <form id="register"><label for="name">Tu nombre</label><input id="name" maxlength="30" autocomplete="username" required><label for="password">Contraseña</label><input id="password" type="password" minlength="6" maxlength="100" autocomplete="current-password" required><button class="primary">Entrar o registrarme</button><div id="authError" class="error"></div></form>
     </div>
   </section>
   <section id="app" class="app hidden">
@@ -56,7 +56,7 @@
     async function api(path,options={}){const r=await fetch(path,{headers:{"Content-Type":"application/json"},...options});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Error del servidor");return d}
     async function loadUsers(){users=await api("/api/users");renderPeople();renderSearch()}
     function showApp(){if(!current)return;$("#auth").classList.add("hidden");$("#app").classList.remove("hidden");$("#myName").textContent=current.name;$("#myAvatar").textContent=initials(current.name);loadUsers();loadConversations()}
-    $("#register").addEventListener("submit",async e=>{e.preventDefault();const name=$("#name").value.trim().replace(/\s+/g," ");if(name.length<2)return $("#authError").textContent="Escribe al menos 2 letras.";try{current=await api("/api/register",{method:"POST",body:JSON.stringify({name})});sessionStorage.setItem("wqmss_user",JSON.stringify(current));$("#authError").textContent="";showApp()}catch(x){$("#authError").textContent=x.message}});
+    $("#register").addEventListener("submit",async e=>{e.preventDefault();const name=$("#name").value.trim().replace(/\s+/g," "),password=$("#password").value;if(name.length<2)return $("#authError").textContent="Escribe al menos 2 letras.";if(password.length<6)return $("#authError").textContent="La contraseña debe tener al menos 6 caracteres.";try{current=await api("/api/register",{method:"POST",body:JSON.stringify({name,password})});sessionStorage.setItem("wqmss_user",JSON.stringify(current));$("#authError").textContent="";showApp()}catch(x){$("#authError").textContent=x.message}});
     $("#logout").onclick=()=>{current=null;sessionStorage.removeItem("wqmss_user");$("#app").classList.add("hidden");$("#auth").classList.remove("hidden")};
     document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>switchView(b.dataset.view));
     function switchView(v){document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));document.querySelectorAll(".view").forEach(x=>x.classList.add("hidden"));$("#title").textContent={people:"Inicio",search:"Buscar personas",chat:"Mensajes",admin:"Administrador"}[v];$("#"+v+"View").classList.remove("hidden");if(v==="people")renderPeople();if(v==="search")renderSearch();if(v==="chat")loadConversations()}
