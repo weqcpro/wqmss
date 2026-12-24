@@ -62,29 +62,32 @@ def verify_password(password, stored):
 def init_database():
     if not DATABASE_URL or psycopg is None:
         return
-    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS wqmss_users (
-                    id SERIAL PRIMARY KEY,
-                    name TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                );
-                CREATE TABLE IF NOT EXISTS wqmss_chats (
-                    id SERIAL PRIMARY KEY,
-                    user1_id INTEGER NOT NULL REFERENCES wqmss_users(id),
-                    user2_id INTEGER NOT NULL REFERENCES wqmss_users(id),
-                    UNIQUE(user1_id, user2_id)
-                );
-                CREATE TABLE IF NOT EXISTS wqmss_messages (
-                    id SERIAL PRIMARY KEY,
-                    chat_id INTEGER NOT NULL REFERENCES wqmss_chats(id),
-                    sender_id INTEGER NOT NULL REFERENCES wqmss_users(id),
-                    text TEXT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                );
-            """)
+    try:
+        with psycopg.connect(DATABASE_URL, sslmode="require", connect_timeout=10) as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS wqmss_users (
+                        id SERIAL PRIMARY KEY,
+                        name TEXT NOT NULL UNIQUE,
+                        password_hash TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    );
+                    CREATE TABLE IF NOT EXISTS wqmss_chats (
+                        id SERIAL PRIMARY KEY,
+                        user1_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                        user2_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                        UNIQUE(user1_id, user2_id)
+                    );
+                    CREATE TABLE IF NOT EXISTS wqmss_messages (
+                        id SERIAL PRIMARY KEY,
+                        chat_id INTEGER NOT NULL REFERENCES wqmss_chats(id),
+                        sender_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                        text TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    );
+                """)
+    except psycopg.OperationalError as exc:
+        print(f"Base de datos temporalmente no disponible: {exc}", flush=True)
 
 
 init_database()
