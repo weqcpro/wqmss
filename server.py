@@ -3,6 +3,7 @@ import os
 import threading
 import hashlib
 import secrets
+import re
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -96,6 +97,13 @@ def init_database():
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS avatar_url TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS is_online BOOLEAN NOT NULL DEFAULT FALSE")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS email TEXT")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS recovery_hash TEXT")
+                cur.execute("""
+                    CREATE UNIQUE INDEX IF NOT EXISTS wqmss_users_email_unique
+                    ON wqmss_users(lower(email))
+                    WHERE email IS NOT NULL
+                """)
     except psycopg.OperationalError as exc:
         print(f"Base de datos temporalmente no disponible: {exc}", flush=True)
 
@@ -108,20 +116,75 @@ def db_find_user_by_name(name):
         return None
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id, name, password_hash, bio, avatar_url, created_at FROM wqmss_users WHERE lower(name)=lower(%s)", (name,))
+            cur.execute("""
+                SELECT id, name, password_hash, bio, avatar_url, email, recovery_hash, created_at
+                FROM wqmss_users
+                WHERE lower(name)=lower(%s)
+            """, (name,))
             row = cur.fetchone()
-            return {"id": row[0], "name": row[1], "passwordHash": row[2], "bio": row[3] or "", "avatarUrl": row[4], "createdAt": row[5].isoformat()} if row else None
+            return {
+                "id": row[0],
+                "name": row[1],
+                "passwordHash": row[2],
+                "bio": row[3] or "",
+                "avatarUrl": row[4],
+                "email": row[5],
+                "recoveryHash": row[6],
+                "createdAt": row[7].isoformat()
+            } if row else None
 
 
-def db_create_user(name, password_hash):
+def db_create_user(name, password_hash, email, recovery_hash):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO wqmss_users(name, password_hash) VALUES (%s, %s) RETURNING id, name, created_at",
-                (name, password_hash),
+                """
+                INSERT INTO wqmss_users(name, password_hash, email, recovery_hash)
+                VALUES (%s, %s, lower(%s), %s)
+                ON CONFLICT (name) DO NOTHING
+                RETURNING id, name, email, created_at
+                """,
+                (name, password_hash, email, recovery_hash),
             )
             row = cur.fetchone()
-            return {"id": row[0], "name": row[1], "createdAt": row[2].isoformat()}
+            return {
+                "id": row[0],
+                "name": row[1],
+                "email": row[2],
+                "createdAt": row[3].isoformat()
+            } if row else None
+
+
+def db_find_user_by_email(email):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, name, password_hash, recovery_hash, email
+                FROM wqmss_users
+                WHERE lower(email)=lower(%s)
+            """, (email,))
+            row = cur.fetchone()
+            return {
+                "id": row[0],
+                "name": row[1],
+                "passwordHash": row[2],
+                "recoveryHash": row[3],
+                "email": row[4]
+            } if row else None
+
+
+def db_reset_password(email, recovery_code, new_password):
+    user = db_find_user_by_email(email)
+    if not user or not verify_password(recovery_code, user["recoveryHash"] or ""):
+        return None
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE wqmss_users SET password_hash=%s, recovery_hash=%s WHERE id=%s RETURNING id, name",
+                (hash_password(new_password), hash_password(secrets.token_urlsafe(12)), user["id"]),
+            )
+            row = cur.fetchone()
+            return {"id": row[0], "name": row[1]} if row else None
 
 
 def db_users():
@@ -322,20 +385,21 @@ def db_get_profile(user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, bio, avatar_url, is_online, last_seen_at, created_at
+                SELECT id, name, bio, avatar_url, email, is_online, last_seen_at, created_at
                 FROM wqmss_users
                 WHERE id=%s
             """, (user_id,))
             row = cur.fetchone()
             if not row:
                 return None
-            presence = presence_payload(row[4], row[5])
+            presence = presence_payload(row[5], row[6])
             return {
                 "id": row[0],
                 "name": row[1],
                 "bio": row[2] or "",
                 "avatarUrl": row[3],
-                "createdAt": row[6].isoformat(),
+                "email": row[4],
+                "createdAt": row[7].isoformat(),
                 **presence
             }
 
@@ -512,33 +576,116 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/register":
                 name = str(body.get("name", "")).strip()
                 password = str(body.get("password", ""))
+                email = str(body.get("email", "")).strip().lower()
                 if len(name) < 2:
                     self.send_json(400, {"error": "Escribe al menos 2 letras."})
                     return
                 if len(password) < 6:
                     self.send_json(400, {"error": "La contraseña debe tener al menos 6 caracteres."})
                     return
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                    self.send_json(400, {"error": "Escribe un correo válido."})
+                    return
                 with lock:
                     if DATABASE_URL:
                         existing = db_find_user_by_name(name)
                         if existing:
-                            if not verify_password(password, existing["passwordHash"]):
-                                self.send_json(401, {"error": "Nombre o contraseña incorrectos"})
-                                return
-                            self.send_json(200, {"id": existing["id"], "name": existing["name"], "bio": existing["bio"], "avatarUrl": existing["avatarUrl"]})
+                            self.send_json(409, {"error": "Ese nombre ya está registrado."})
                             return
-                        user = db_create_user(name, hash_password(password))
-                        self.send_json(200, {"id": user["id"], "name": user["name"], "bio": "", "avatarUrl": None})
+                        if db_find_user_by_email(email):
+                            self.send_json(409, {"error": "Ese correo ya está registrado."})
+                            return
+                        recovery_code = secrets.token_urlsafe(12)
+                        recovery_hash = hash_password(recovery_code)
+                        user = db_create_user(name, hash_password(password), email, recovery_hash)
+                        if not user:
+                            self.send_json(409, {"error": "No se pudo crear la cuenta."})
+                            return
+                        self.send_json(200, {
+                            "id": user["id"],
+                            "name": user["name"],
+                            "email": user["email"],
+                            "bio": "",
+                            "avatarUrl": None,
+                            "recoveryCode": recovery_code
+                        })
                         return
                     existing = next((u for u in DATA["users"] if u["name"].casefold() == name.casefold()), None)
                     if existing:
-                        user = existing
+                        self.send_json(409, {"error": "Ese nombre ya está registrado."})
+                        return
+                    if any(u.get("email", "").lower() == email.lower() for u in DATA["users"]):
+                        self.send_json(409, {"error": "Ese correo ya está registrado."})
+                        return
+                    recovery_code = secrets.token_urlsafe(12)
+                    user = {
+                        "id": DATA["nextUser"],
+                        "name": name,
+                        "email": email,
+                        "passwordHash": hash_password(password),
+                        "recoveryHash": hash_password(recovery_code),
+                        "createdAt": datetime.now(timezone.utc).isoformat()
+                    }
+                    DATA["nextUser"] += 1
+                    DATA["users"].append(user)
+                    save_data(DATA)
+                    self.send_json(200, {"id": user["id"], "name": user["name"], "email": email, "recoveryCode": recovery_code})
+                return
+            if url.path == "/api/login":
+                identifier = str(body.get("identifier", body.get("name", ""))).strip()
+                password = str(body.get("password", ""))
+                if not identifier or not password:
+                    self.send_json(400, {"error": "Completa el usuario/correo y la contraseña."})
+                    return
+                with lock:
+                    if DATABASE_URL:
+                        user = db_find_user_by_email(identifier) if "@" in identifier else db_find_user_by_name(identifier)
+                        if not user or not verify_password(password, user["passwordHash"]):
+                            self.send_json(401, {"error": "Usuario/correo o contraseña incorrectos."})
+                            return
+                        self.send_json(200, {
+                            "id": user["id"],
+                            "name": user["name"],
+                            "email": user.get("email"),
+                            "bio": user.get("bio", ""),
+                            "avatarUrl": user.get("avatarUrl")
+                        })
                     else:
-                        user = {"id": DATA["nextUser"], "name": name, "createdAt": datetime.now(timezone.utc).isoformat()}
-                        DATA["nextUser"] += 1
-                        DATA["users"].append(user)
+                        user = next((u for u in DATA["users"] if u["name"].casefold() == identifier.casefold() or u.get("email", "").casefold() == identifier.lower()), None)
+                        if not user or not verify_password(password, user.get("passwordHash", "")):
+                            self.send_json(401, {"error": "Usuario/correo o contraseña incorrectos."})
+                            return
+                        self.send_json(200, {"id": user["id"], "name": user["name"], "email": user.get("email"), "bio": user.get("bio", ""), "avatarUrl": user.get("avatarUrl")})
+                return
+            if url.path == "/api/recover":
+                email = str(body.get("email", "")).strip().lower()
+                recovery_code = str(body.get("recoveryCode", "")).strip()
+                new_password = str(body.get("password", ""))
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                    self.send_json(400, {"error": "Escribe un correo válido."})
+                    return
+                if len(recovery_code) < 8:
+                    self.send_json(400, {"error": "Escribe el código de recuperación."})
+                    return
+                if len(new_password) < 6:
+                    self.send_json(400, {"error": "La nueva contraseña debe tener al menos 6 caracteres."})
+                    return
+                with lock:
+                    if DATABASE_URL:
+                        user = db_reset_password(email, recovery_code, new_password)
+                        if not user:
+                            self.send_json(401, {"error": "Correo o código incorrectos."})
+                            return
+                        self.send_json(200, {"ok": True, "name": user["name"]})
+                    else:
+                        user = next((u for u in DATA["users"] if u.get("email", "").lower() == email), None)
+                        if not user or not verify_password(recovery_code, user.get("recoveryHash", "")):
+                            self.send_json(401, {"error": "Correo o código incorrectos."})
+                            return
+                        user["passwordHash"] = hash_password(new_password)
+                        user["recoveryHash"] = hash_password(secrets.token_urlsafe(12))
                         save_data(DATA)
-                    self.send_json(200, {"id": user["id"], "name": user["name"]})
+                        self.send_json(200, {"ok": True, "name": user["name"]})
                 return
             if url.path in ("/api/presence", "/api/presence/offline"):
                 user_id = int(body["userId"])

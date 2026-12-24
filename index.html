@@ -32,13 +32,28 @@
     .profile-card{max-width:520px;margin:auto;background:white;border:1px solid var(--line);border-radius:17px;padding:24px}.profile-avatar{width:110px;height:110px;border-radius:50%;object-fit:cover;margin:0 auto 12px;display:grid;place-items:center;font-size:32px}.profile-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}.profile-card textarea{width:100%;min-height:88px;border:1px solid var(--line);border-radius:12px;padding:12px;resize:vertical;font:inherit}.profile-card .avatar-button{display:block;margin:0 auto 14px;height:38px;border:0;border-radius:9px;background:#eff4ff;color:#2457c5;font-weight:800;padding:0 13px}.profile-preview{width:110px;height:110px;border-radius:50%;object-fit:cover;margin:0 auto 12px}.profile-card label{text-align:left}.profile-message{min-height:22px;text-align:center;color:var(--muted);margin:8px 0}.me-profile-button{border:0;background:transparent;display:flex;gap:9px;align-items:center;font-weight:800;color:var(--ink)}.avatar.small img{width:100%;height:100%;border-radius:50%;object-fit:cover}
     .presence-status{color:#6b7280;font-size:12px;font-weight:600}.presence-status.online{color:#16a34a}.presence-dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:#9ca3af;margin-right:5px}.presence-dot.online{background:#22c55e}.chat-header-presence{display:flex;flex-direction:column;gap:2px}.chat-header-presence strong{line-height:1}.person-presence{min-height:18px;margin-top:4px}.conversation-presence{font-size:11px;color:#6b7280}.conversation-presence.online{color:#16a34a}
     .message-status{display:block;text-align:right;font-size:10px;margin-top:4px;opacity:.78}.row.mine .message-status{color:#dbeafe}.status-visto{color:#7dd3fc;font-weight:800}.logout-profile{width:100%;height:44px;margin-top:10px;border:1px solid #fecaca;border-radius:11px;background:#fff7f7;color:#dc2626;font-weight:800}
+    .auth-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:18px 0 4px}.auth-tabs button{height:39px;border:0;border-radius:9px;background:#f1f2f5;color:#5f6472;font-weight:800;font-size:12px}.auth-tabs button.active{background:#eaf0ff;color:#2457c5}.recovery-success{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px;text-align:left;color:#166534}.recovery-success code{display:block;margin-top:8px;padding:10px;background:white;border-radius:8px;word-break:break-all;font-size:16px;text-align:center}.auth-switch-row{display:flex;justify-content:space-between;gap:8px;margin-top:10px}.auth-switch-row button{border:0;background:transparent;color:#2563eb;font-weight:800;font-size:12px}
     @media(max-width:760px){.app{grid-template-columns:1fr;padding-bottom:66px}.sidebar{position:fixed;z-index:10;bottom:0;top:auto;width:100%;height:66px;border:0;border-top:1px solid var(--line);padding:8px}.side-logo,.logout{display:none}.nav{grid-template-columns:repeat(5,1fr);width:100%}.nav button{text-align:center;padding:0}.nav button span{display:block;width:auto;margin:0}.topbar{height:62px;padding:0 14px}.content{padding:16px 12px}.chat-layout{height:calc(100vh - 158px);grid-template-columns:78px 1fr}.conversations h3{font-size:11px;text-align:center;padding:13px 4px}.conversation{justify-content:center;padding:9px 0}.conversation div:last-child{display:none}.bubble{max-width:82%}}
   </style>
 </head>
 <body>
   <section id="auth" class="auth">
-    <div class="card"><h1 class="logo">WQMSS</h1><p>Escribe tu nombre para entrar</p>
-      <form id="register"><label for="name">Tu nombre</label><input id="name" maxlength="30" autocomplete="username" required><label for="password">Contraseña</label><input id="password" type="password" minlength="6" maxlength="100" autocomplete="current-password" required><button class="primary">Entrar o registrarme</button><div id="authError" class="error"></div></form>
+    <div class="card"><h1 class="logo">WQMSS</h1><p id="authSubtitle">Inicia sesión en tu cuenta</p>
+      <div class="auth-tabs">
+        <button type="button" class="active" data-auth-mode="login">Entrar</button>
+        <button type="button" data-auth-mode="register">Registrarme</button>
+        <button type="button" data-auth-mode="recover">Recuperar</button>
+      </div>
+      <form id="authForm">
+        <div id="nameGroup" class="hidden"><label for="name">Tu nombre</label><input id="name" maxlength="30" autocomplete="username"></div>
+        <div id="identifierGroup"><label for="identifier">Usuario o correo</label><input id="identifier" maxlength="120" autocomplete="username"></div>
+        <div id="emailGroup" class="hidden"><label for="email">Correo electrónico</label><input id="email" type="email" maxlength="120" autocomplete="email"></div>
+        <div id="passwordGroup"><label for="password" id="passwordLabel">Contraseña</label><input id="password" type="password" minlength="6" maxlength="100" autocomplete="current-password"></div>
+        <div id="recoveryGroup" class="hidden"><label for="recoveryCode">Código de recuperación</label><input id="recoveryCode" maxlength="100" autocomplete="off"><label for="newPassword">Nueva contraseña</label><input id="newPassword" type="password" minlength="6" maxlength="100" autocomplete="new-password"></div>
+        <button id="authSubmit" class="primary">Entrar</button>
+        <div id="authError" class="error"></div>
+        <div id="recoverySuccess" class="recovery-success hidden"></div>
+      </form>
     </div>
   </section>
   <section id="app" class="app hidden">
@@ -96,7 +111,59 @@
       presenceTimer=setInterval(setPresenceOnline,25000);
     }
     function stopPresence(){if(presenceTimer){clearInterval(presenceTimer);presenceTimer=null}}
-    $("#register").addEventListener("submit",async e=>{e.preventDefault();const name=$("#name").value.trim().replace(/\s+/g," "),password=$("#password").value;if(name.length<2)return $("#authError").textContent="Escribe al menos 2 letras.";if(password.length<6)return $("#authError").textContent="La contraseña debe tener al menos 6 caracteres.";try{current=await api("/api/register",{method:"POST",body:JSON.stringify({name,password})});sessionStorage.setItem("wqmss_user",JSON.stringify(current));$("#authError").textContent="";showApp()}catch(x){$("#authError").textContent=x.message}});
+    let authMode="login";
+    function setAuthMode(mode){
+      authMode=mode;
+      document.querySelectorAll("[data-auth-mode]").forEach(b=>b.classList.toggle("active",b.dataset.authMode===mode));
+      $("#authSubtitle").textContent={login:"Inicia sesión en tu cuenta",register:"Crea tu cuenta de WQMSS",recover:"Recupera tu contraseña"}[mode];
+      $("#nameGroup").classList.toggle("hidden",mode!=="register");
+      $("#identifierGroup").classList.toggle("hidden",mode==="register"||mode==="recover");
+      $("#emailGroup").classList.toggle("hidden",mode==="login");
+      $("#passwordGroup").classList.toggle("hidden",mode==="recover");
+      $("#recoveryGroup").classList.toggle("hidden",mode!=="recover");
+      $("#authSubmit").textContent={login:"Entrar",register:"Crear cuenta",recover:"Cambiar contraseña"}[mode];
+      $("#passwordLabel").textContent=mode==="register"?"Crea una contraseña":"Contraseña";
+      $("#authError").textContent="";
+      $("#recoverySuccess").classList.add("hidden");
+      $("#recoverySuccess").innerHTML="";
+    }
+    document.querySelectorAll("[data-auth-mode]").forEach(b=>b.onclick=()=>setAuthMode(b.dataset.authMode));
+    $("#authForm").addEventListener("submit",async e=>{
+      e.preventDefault();
+      $("#authError").textContent="";
+      $("#recoverySuccess").classList.add("hidden");
+      try{
+        if(authMode==="login"){
+          const identifier=$("#identifier").value.trim(),password=$("#password").value;
+          if(!identifier||password.length<6)return $("#authError").textContent="Completa tus datos.";
+          current=await api("/api/login",{method:"POST",body:JSON.stringify({identifier,password})});
+        }else if(authMode==="register"){
+          const name=$("#name").value.trim().replace(/\s+/g," "),email=$("#email").value.trim().toLower(),password=$("#password").value;
+          if(name.length<2)return $("#authError").textContent="Escribe al menos 2 letras.";
+          if(!email.includes("@"))return $("#authError").textContent="Escribe un correo válido.";
+          if(password.length<6)return $("#authError").textContent="La contraseña debe tener al menos 6 caracteres.";
+          const registered=await api("/api/register",{method:"POST",body:JSON.stringify({name,email,password})});
+          $("#recoverySuccess").innerHTML=`<strong>Cuenta creada</strong><br>Guarda este código de recuperación:<code>${esc(registered.recoveryCode)}</code>`;
+          $("#recoverySuccess").classList.remove("hidden");
+          $("#name").value="";
+          $("#email").value="";
+          $("#password").value="";
+          return;
+        }else{
+          const email=$("#email").value.trim().toLower(),recoveryCode=$("#recoveryCode").value.trim(),password=$("#newPassword").value;
+          if(!email.includes("@")||recoveryCode.length<8)return $("#authError").textContent="Completa correo y código.";
+          if(password.length<6)return $("#authError").textContent="La nueva contraseña debe tener al menos 6 caracteres.";
+          await api("/api/recover",{method:"POST",body:JSON.stringify({email,recoveryCode,password})});
+          $("#recoverySuccess").innerHTML="<strong>Contraseña cambiada</strong><br>Ya puedes iniciar sesión.";
+          $("#recoverySuccess").classList.remove("hidden");
+          setAuthMode("login");
+          $("#recoverySuccess").classList.remove("hidden");
+          return;
+        }
+        sessionStorage.setItem("wqmss_user",JSON.stringify(current));
+        showApp();
+      }catch(x){$("#authError").textContent=x.message}
+    });
     $("#logout").onclick=()=>{setPresenceOffline();stopPresence();current=null;sessionStorage.removeItem("wqmss_user");$("#app").classList.add("hidden");$("#auth").classList.remove("hidden")};
     document.addEventListener("visibilitychange",()=>{
       if(document.visibilityState==="visible"){if(presenceHiddenTimer){clearTimeout(presenceHiddenTimer);presenceHiddenTimer=null}startPresence()}
