@@ -83,9 +83,11 @@ def init_database():
                         chat_id INTEGER NOT NULL REFERENCES wqmss_chats(id),
                         sender_id INTEGER NOT NULL REFERENCES wqmss_users(id),
                         text TEXT NOT NULL,
+                        image_url TEXT,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                     );
                 """)
+                cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS image_url TEXT")
     except psycopg.OperationalError as exc:
         print(f"Base de datos temporalmente no disponible: {exc}", flush=True)
 
@@ -141,7 +143,12 @@ def db_conversations(user_id):
                 SELECT c.id,
                        u.id,
                        u.name,
-                       (SELECT text FROM wqmss_messages m WHERE m.chat_id=c.id ORDER BY m.id DESC LIMIT 1)
+                       (SELECT CASE
+                           WHEN text <> '' THEN text
+                           WHEN image_url IS NOT NULL THEN '📷 Imagen'
+                           ELSE ''
+                       END
+                       FROM wqmss_messages m WHERE m.chat_id=c.id ORDER BY m.id DESC LIMIT 1)
                 FROM wqmss_chats c
                 JOIN wqmss_users u ON u.id = CASE WHEN c.user1_id=%s THEN c.user2_id ELSE c.user1_id END
                 WHERE c.user1_id=%s OR c.user2_id=%s
@@ -157,15 +164,15 @@ def db_chat_messages(chat_id, user_id):
             row = cur.fetchone()
             if not row or user_id not in row:
                 return None
-            cur.execute("SELECT id, sender_id, text, created_at FROM wqmss_messages WHERE chat_id=%s ORDER BY id", (chat_id,))
-            messages = [{"id": r[0], "senderId": r[1], "text": r[2], "createdAt": r[3].isoformat()} for r in cur.fetchall()]
+            cur.execute("SELECT id, sender_id, text, image_url, created_at FROM wqmss_messages WHERE chat_id=%s ORDER BY id", (chat_id,))
+            messages = [{"id": r[0], "senderId": r[1], "text": r[2], "imageUrl": r[3], "createdAt": r[4].isoformat()} for r in cur.fetchall()]
             other_id = row[1] if row[0] == user_id else row[0]
             cur.execute("SELECT name FROM wqmss_users WHERE id=%s", (other_id,))
             other = cur.fetchone()
             return {"otherName": other[0] if other else "Usuario", "messages": messages}
 
 
-def db_add_message(chat_id, user_id, text):
+def db_add_message(chat_id, user_id, text, image_url=None):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT user1_id, user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
@@ -173,11 +180,11 @@ def db_add_message(chat_id, user_id, text):
             if not row or user_id not in row:
                 return None
             cur.execute(
-                "INSERT INTO wqmss_messages(chat_id, sender_id, text) VALUES (%s,%s,%s) RETURNING id, sender_id, text, created_at",
-                (chat_id, user_id, text[:500]),
+                "INSERT INTO wqmss_messages(chat_id, sender_id, text, image_url) VALUES (%s,%s,%s,%s) RETURNING id, sender_id, text, image_url, created_at",
+                (chat_id, user_id, text[:500], image_url),
             )
             r = cur.fetchone()
-            return {"id": r[0], "chatId": chat_id, "senderId": r[1], "text": r[2], "createdAt": r[3].isoformat()}
+            return {"id": r[0], "chatId": chat_id, "senderId": r[1], "text": r[2], "imageUrl": r[3], "createdAt": r[4].isoformat()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -334,12 +341,19 @@ class Handler(BaseHTTPRequestHandler):
                 chat_id = int(body["chatId"])
                 user_id = int(body["userId"])
                 text = str(body.get("text", "")).strip()
-                if not text:
+                image_url = str(body.get("imageUrl", "")).strip()
+                if not text and not image_url:
                     self.send_json(400, {"error": "El mensaje está vacío"})
+                    return
+                if image_url and not image_url.startswith("data:image/"):
+                    self.send_json(400, {"error": "Formato de imagen no válido"})
+                    return
+                if len(image_url) > 3500000:
+                    self.send_json(413, {"error": "La imagen supera el límite permitido"})
                     return
                 with lock:
                     if DATABASE_URL:
-                        message = db_add_message(chat_id, user_id, text)
+                        message = db_add_message(chat_id, user_id, text, image_url or None)
                         if not message:
                             self.send_json(403, {"error": "Sin acceso a esta conversación"})
                             return
@@ -349,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not chat or user_id not in chat["members"]:
                         self.send_json(403, {"error": "Sin acceso a esta conversación"})
                         return
-                    message = {"id": DATA["nextMessage"], "chatId": chat_id, "senderId": user_id, "text": text[:500], "createdAt": datetime.now(timezone.utc).isoformat()}
+                    message = {"id": DATA["nextMessage"], "chatId": chat_id, "senderId": user_id, "text": text[:500], "imageUrl": image_url or None, "createdAt": datetime.now(timezone.utc).isoformat()}
                     DATA["nextMessage"] += 1
                     DATA["messages"].append(message)
                     save_data(DATA)
