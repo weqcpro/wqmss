@@ -92,6 +92,8 @@ def init_database():
                 cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS image_url TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS avatar_url TEXT")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS is_online BOOLEAN NOT NULL DEFAULT FALSE")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ")
     except psycopg.OperationalError as exc:
         print(f"Base de datos temporalmente no disponible: {exc}", flush=True)
 
@@ -123,8 +125,65 @@ def db_create_user(name, password_hash):
 def db_users():
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id, name, bio, avatar_url, created_at FROM wqmss_users ORDER BY name")
-            return [{"id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3], "createdAt": row[4].isoformat()} for row in cur.fetchall()]
+            cur.execute("""
+                SELECT id, name, bio, avatar_url, is_online, last_seen_at, created_at
+                FROM wqmss_users
+                ORDER BY name
+            """)
+            users = []
+            now = datetime.now(timezone.utc)
+            for row in cur.fetchall():
+                last_seen = row[5]
+                is_online = bool(row[4] and last_seen and (now - last_seen).total_seconds() < 90)
+                users.append({
+                    "id": row[0],
+                    "name": row[1],
+                    "bio": row[2] or "",
+                    "avatarUrl": row[3],
+                    "isOnline": is_online,
+                    "lastSeenAt": last_seen.isoformat() if last_seen else None,
+                    "createdAt": row[6].isoformat()
+                })
+            return users
+
+
+def db_set_presence(user_id, online):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE wqmss_users
+                SET is_online=%s,
+                    last_seen_at=now()
+                WHERE id=%s
+                RETURNING id, is_online, last_seen_at
+            """, (online, user_id))
+            row = cur.fetchone()
+            return {
+                "id": row[0],
+                "isOnline": bool(row[1]),
+                "lastSeenAt": row[2].isoformat() if row[2] else None
+            } if row else None
+
+
+def db_get_presence(user_id):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT is_online, last_seen_at
+                FROM wqmss_users
+                WHERE id=%s
+            """, (user_id,))
+            row = cur.fetchone()
+            if not row:
+                return None
+            last_seen = row[1]
+            is_online = bool(row[0] and last_seen)
+            if is_online:
+                is_online = (datetime.now(timezone.utc) - last_seen).total_seconds() < 90
+            return {
+                "isOnline": is_online,
+                "lastSeenAt": last_seen.isoformat() if last_seen else None
+            }
 
 
 def db_get_or_create_chat(user_id, other_id):
@@ -140,6 +199,17 @@ def db_get_or_create_chat(user_id, other_id):
             return cur.fetchone()[0]
 
 
+def presence_payload(is_online, last_seen):
+    if is_online and last_seen:
+        is_online = (datetime.now(timezone.utc) - last_seen).total_seconds() < 90
+    else:
+        is_online = False
+    return {
+        "isOnline": is_online,
+        "lastSeenAt": last_seen.isoformat() if last_seen else None
+    }
+
+
 def db_conversations(user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
@@ -147,6 +217,8 @@ def db_conversations(user_id):
                 SELECT c.id,
                        u.id,
                        u.name,
+                       u.is_online,
+                       u.last_seen_at,
                        (SELECT CASE
                            WHEN text <> '' THEN text
                            WHEN image_url IS NOT NULL THEN '📷 Imagen'
@@ -158,7 +230,17 @@ def db_conversations(user_id):
                 WHERE c.user1_id=%s OR c.user2_id=%s
                 ORDER BY c.id DESC
             """, (user_id, user_id, user_id))
-            return [{"id": row[0], "otherId": row[1], "otherName": row[2], "lastMessage": row[3] or ""} for row in cur.fetchall()]
+            conversations = []
+            for row in cur.fetchall():
+                presence = presence_payload(row[3], row[4])
+                conversations.append({
+                    "id": row[0],
+                    "otherId": row[1],
+                    "otherName": row[2],
+                    "lastMessage": row[5] or "",
+                    **presence
+                })
+            return conversations
 
 
 def db_chat_messages(chat_id, user_id):
@@ -171,9 +253,14 @@ def db_chat_messages(chat_id, user_id):
             cur.execute("SELECT id, sender_id, text, image_url, created_at FROM wqmss_messages WHERE chat_id=%s ORDER BY id", (chat_id,))
             messages = [{"id": r[0], "senderId": r[1], "text": r[2], "imageUrl": r[3], "createdAt": r[4].isoformat()} for r in cur.fetchall()]
             other_id = row[1] if row[0] == user_id else row[0]
-            cur.execute("SELECT name FROM wqmss_users WHERE id=%s", (other_id,))
+            cur.execute("SELECT name, is_online, last_seen_at FROM wqmss_users WHERE id=%s", (other_id,))
             other = cur.fetchone()
-            return {"otherName": other[0] if other else "Usuario", "messages": messages}
+            presence = presence_payload(other[1], other[2]) if other else {"isOnline": False, "lastSeenAt": None}
+            return {
+                "otherName": other[0] if other else "Usuario",
+                "messages": messages,
+                **presence
+            }
 
 
 def db_add_message(chat_id, user_id, text, image_url=None):
@@ -194,9 +281,23 @@ def db_add_message(chat_id, user_id, text, image_url=None):
 def db_get_profile(user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id, name, bio, avatar_url, created_at FROM wqmss_users WHERE id=%s", (user_id,))
+            cur.execute("""
+                SELECT id, name, bio, avatar_url, is_online, last_seen_at, created_at
+                FROM wqmss_users
+                WHERE id=%s
+            """, (user_id,))
             row = cur.fetchone()
-            return {"id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3], "createdAt": row[4].isoformat()} if row else None
+            if not row:
+                return None
+            presence = presence_payload(row[4], row[5])
+            return {
+                "id": row[0],
+                "name": row[1],
+                "bio": row[2] or "",
+                "avatarUrl": row[3],
+                "createdAt": row[6].isoformat(),
+                **presence
+            }
 
 
 def db_update_profile(user_id, name, bio, avatar_url):
@@ -206,11 +307,19 @@ def db_update_profile(user_id, name, bio, avatar_url):
             if cur.fetchone():
                 return None
             cur.execute(
-                "UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s WHERE id=%s RETURNING id, name, bio, avatar_url, created_at",
+                "UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s WHERE id=%s RETURNING id, name, bio, avatar_url, is_online, last_seen_at, created_at",
                 (name, bio[:160], avatar_url, user_id),
             )
             row = cur.fetchone()
-            return {"id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3], "createdAt": row[4].isoformat()}
+            presence = presence_payload(row[4], row[5])
+            return {
+                "id": row[0],
+                "name": row[1],
+                "bio": row[2] or "",
+                "avatarUrl": row[3],
+                "createdAt": row[6].isoformat(),
+                **presence
+            }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -263,6 +372,19 @@ class Handler(BaseHTTPRequestHandler):
                 users = db_users() if DATABASE_URL else [{"id": u["id"], "name": u["name"]} for u in DATA["users"]]
                 self.send_json(200, users)
             return
+        if url.path == "/api/presence":
+            params = parse_qs(url.query)
+            user_id = int(params.get("userId", ["0"])[0])
+            if DATABASE_URL:
+                presence = db_get_presence(user_id)
+                if not presence:
+                    self.send_json(404, {"error": "Usuario no encontrado"})
+                    return
+                self.send_json(200, presence)
+            else:
+                user = next((u for u in DATA["users"] if u["id"] == user_id), None)
+                self.send_json(200, user if user else {"isOnline": False, "lastSeenAt": None})
+            return
         if url.path == "/api/profile":
             user_id = int(parse_qs(url.query).get("userId", ["0"])[0])
             if DATABASE_URL:
@@ -288,7 +410,13 @@ class Handler(BaseHTTPRequestHandler):
                     other = next((u for u in DATA["users"] if u["id"] == other_id), None)
                     chat_messages = [m for m in DATA["messages"] if m["chatId"] == chat["id"]]
                     last = chat_messages[-1]["text"] if chat_messages else ""
-                    result.append({"id": chat["id"], "otherName": other["name"] if other else "Usuario", "lastMessage": last})
+                    result.append({
+                        "id": chat["id"],
+                        "otherName": other["name"] if other else "Usuario",
+                        "lastMessage": last,
+                        "isOnline": bool(other.get("isOnline")) if other else False,
+                        "lastSeenAt": other.get("lastSeenAt") if other else None
+                    })
                 result.sort(key=lambda item: item["lastMessage"], reverse=True)
                 self.send_json(200, result)
             return
@@ -311,7 +439,12 @@ class Handler(BaseHTTPRequestHandler):
                 other_id = next((member for member in chat["members"] if member != user_id), None)
                 other = next((u for u in DATA["users"] if u["id"] == other_id), None)
                 messages = [m for m in DATA["messages"] if m["chatId"] == chat_id]
-                self.send_json(200, {"otherName": other["name"] if other else "Usuario", "messages": messages})
+                self.send_json(200, {
+                    "otherName": other["name"] if other else "Usuario",
+                    "messages": messages,
+                    "isOnline": bool(other.get("isOnline")) if other else False,
+                    "lastSeenAt": other.get("lastSeenAt") if other else None
+                })
             return
         if url.path == "/api/admin/users":
             key = parse_qs(url.query).get("key", [""])[0]
@@ -358,6 +491,26 @@ class Handler(BaseHTTPRequestHandler):
                         DATA["users"].append(user)
                         save_data(DATA)
                     self.send_json(200, {"id": user["id"], "name": user["name"]})
+                return
+            if url.path in ("/api/presence", "/api/presence/offline"):
+                user_id = int(body["userId"])
+                online = url.path == "/api/presence" and body.get("online", True)
+                with lock:
+                    if DATABASE_URL:
+                        presence = db_set_presence(user_id, bool(online))
+                        if not presence:
+                            self.send_json(404, {"error": "Usuario no encontrado"})
+                            return
+                        self.send_json(200, presence)
+                    else:
+                        user = next((u for u in DATA["users"] if u["id"] == user_id), None)
+                        if not user:
+                            self.send_json(404, {"error": "Usuario no encontrado"})
+                            return
+                        user["isOnline"] = bool(online)
+                        user["lastSeenAt"] = datetime.now(timezone.utc).isoformat()
+                        save_data(DATA)
+                        self.send_json(200, {"isOnline": user["isOnline"], "lastSeenAt": user["lastSeenAt"]})
                 return
             if url.path == "/api/profile":
                 user_id = int(body["userId"])
