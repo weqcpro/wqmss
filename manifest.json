@@ -3,6 +3,9 @@
   "short_name": "WQMSS",
   "start_url": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "scope": "/",
   "background_color": "#f6f7fb",
   "theme_color": "#2563eb",
   "icons": [

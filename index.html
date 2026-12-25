@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#2563eb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="WQMSS">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>WQMSS</title>
@@ -33,10 +36,12 @@
     .presence-status{color:#6b7280;font-size:12px;font-weight:600}.presence-status.online{color:#16a34a}.presence-dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:#9ca3af;margin-right:5px}.presence-dot.online{background:#22c55e}.chat-header-presence{display:flex;flex-direction:column;gap:2px}.chat-header-presence strong{line-height:1}.person-presence{min-height:18px;margin-top:4px}.conversation-presence{font-size:11px;color:#6b7280}.conversation-presence.online{color:#16a34a}
     .message-status{display:block;text-align:right;font-size:10px;margin-top:4px;opacity:.78}.row.mine .message-status{color:#dbeafe}.status-visto{color:#7dd3fc;font-weight:800}.logout-profile{width:100%;height:44px;margin-top:10px;border:1px solid #fecaca;border-radius:11px;background:#fff7f7;color:#dc2626;font-weight:800}
     .auth-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:18px 0 4px}.auth-tabs button{height:39px;border:0;border-radius:9px;background:#f1f2f5;color:#5f6472;font-weight:800;font-size:12px}.auth-tabs button.active{background:#eaf0ff;color:#2457c5}.recovery-success{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px;text-align:left;color:#166534}.recovery-success code{display:block;margin-top:8px;padding:10px;background:white;border-radius:8px;word-break:break-all;font-size:16px;text-align:center}.auth-switch-row{display:flex;justify-content:space-between;gap:8px;margin-top:10px}.auth-switch-row button{border:0;background:transparent;color:#2563eb;font-weight:800;font-size:12px}
+    .install-app-banner{position:fixed;z-index:40;left:50%;bottom:20px;transform:translateX(-50%);width:min(420px,calc(100% - 24px));display:flex;align-items:center;gap:10px;padding:10px 12px;background:#17171c;color:white;border-radius:16px;box-shadow:0 12px 35px #11182755}.install-app-banner div{flex:1}.install-app-banner strong,.install-app-banner small{display:block}.install-app-banner small{opacity:.72;margin-top:2px}.install-app-banner button{height:38px;border:0;border-radius:10px;padding:0 12px;font-weight:800}.install-app-button{background:#2563eb;color:white}.install-close{background:transparent;color:white!important;font-size:18px}
     .profile-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mood-options{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 4px}.mood-options button{height:38px;min-width:42px;border:1px solid var(--line);border-radius:10px;background:white;font-size:18px}.mood-options button.active{border-color:#2563eb;background:#eff4ff}.fun-zone{margin-top:14px;border:1px solid var(--line);border-radius:15px;padding:14px;background:#fafafe}.fun-zone h3{margin:0 0 8px;font-size:15px}.daily-quote{min-height:44px;color:#50515c;font-size:13px;text-align:center}.dice-row{display:flex;align-items:center;justify-content:space-between;gap:8px}.dice{font-size:44px;min-width:58px;text-align:center}.dice-button{height:42px;border:0;border-radius:10px;background:#7c3aed;color:white;font-weight:800;padding:0 14px}
+    .explore-layout{max-width:760px;margin:auto}.explore-composer{display:flex;gap:8px;background:white;border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:14px}.explore-composer input{flex:1}.explore-composer button{width:110px;height:48px;border:0;border-radius:12px;background:#2563eb;color:white;font-weight:800}.video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}.video-card{min-height:180px;background:white;border:1px solid var(--line);border-radius:17px;padding:12px;overflow:hidden}.video-card iframe{width:100%!important;max-width:100%!important}.video-card small{display:block;color:var(--muted);padding:4px}.feed-empty{padding:50px;text-align:center;color:var(--muted)}
     @media(max-width:760px){.profile-card{border-radius:16px}.profile-hero{height:96px}.profile-avatar-wrap{width:92px;height:92px;bottom:-46px}.profile-avatar{width:82px;height:82px;font-size:25px}.profile-main{padding:58px 16px 16px}.profile-grid{grid-template-columns:1fr}.fun-zone{margin-top:12px}}
     .groups-layout{display:grid;grid-template-columns:1fr 1fr;gap:14px}.group-create,.group-list-card{background:white;border:1px solid var(--line);border-radius:17px;padding:18px}.member-picker{max-height:190px;overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:8px}.member-option{display:flex!important;align-items:center;gap:8px;height:42px;margin:3px 0!important}.member-option input{width:18px;height:18px}.group-item{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0}.group-item div{flex:1}.reply-preview{border-left:3px solid #93c5fd;padding-left:8px;font-size:12px;opacity:.8;margin-bottom:5px}.reaction-row{margin-top:5px}.reaction-button{border:0;background:#ffffffcc;border-radius:12px;padding:2px 7px;font-size:14px}.reply-button{border:0;background:transparent;color:inherit;font-size:11px;padding:4px 0}.theme-row{display:flex;gap:8px}.theme-row button{width:38px;height:38px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px var(--line)}.theme-dark{background:#17171c!important}.theme-light{background:#f6f7fb!important}.theme-purple{background:linear-gradient(135deg,#2563eb,#7c3aed)!important}.story-box{border:1px dashed #c4b5fd;border-radius:14px;padding:14px;margin-top:12px;text-align:center}.file-label{width:40px;height:40px;border:0;border-radius:10px;background:#f1f2f5;display:grid!important;place-items:center;cursor:pointer;font-size:18px;margin:0!important}
-    @media(max-width:760px){.app{grid-template-columns:1fr;padding-bottom:66px}.sidebar{position:fixed;z-index:10;bottom:0;top:auto;width:100%;height:66px;border:0;border-top:1px solid var(--line);padding:8px}.side-logo,.logout{display:none}.nav{grid-template-columns:repeat(6,1fr);width:100%}.nav button{text-align:center;padding:0;font-size:10px}.nav button span{display:block;width:auto;margin:0}.topbar{height:62px;padding:0 14px}.content{padding:16px 12px}.chat-layout{height:calc(100vh - 158px);grid-template-columns:78px 1fr}.conversations h3{font-size:11px;text-align:center;padding:13px 4px}.conversation{justify-content:center;padding:9px 0}.conversation div:last-child{display:none}.bubble{max-width:82%}.groups-layout{grid-template-columns:1fr}}
+    @media(max-width:760px){.app{grid-template-columns:1fr;padding-bottom:66px}.sidebar{position:fixed;z-index:10;bottom:0;top:auto;width:100%;height:66px;border:0;border-top:1px solid var(--line);padding:8px}.side-logo,.logout{display:none}.nav{grid-template-columns:repeat(7,1fr);width:100%}.nav button{text-align:center;padding:0;font-size:9px}.nav button span{display:block;width:auto;margin:0}.topbar{height:62px;padding:0 14px}.content{padding:16px 12px}.chat-layout{height:calc(100vh - 158px);grid-template-columns:78px 1fr}.conversations h3{font-size:11px;text-align:center;padding:13px 4px}.conversation{justify-content:center;padding:9px 0}.conversation div:last-child{display:none}.bubble{max-width:82%}.groups-layout{grid-template-columns:1fr}.video-grid{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -60,12 +65,18 @@
     </div>
   </section>
   <section id="app" class="app hidden">
-    <aside class="sidebar"><div class="side-logo">WQMSS</div><nav class="nav"><button class="active" data-view="people"><span>⌂</span>Inicio</button><button data-view="search"><span>⌕</span>Buscar</button><button data-view="chat"><span>◉</span>Mensajes</button><button data-view="groups"><span>♟</span>Grupos</button><button data-view="profile"><span>●</span>Perfil</button><button data-view="admin"><span>♙</span>Admin</button></nav><button class="logout" id="logout">Cerrar sesión</button></aside>
+    <aside class="sidebar"><div class="side-logo">WQMSS</div><nav class="nav"><button class="active" data-view="people"><span>⌂</span>Inicio</button><button data-view="search"><span>⌕</span>Buscar</button><button data-view="chat"><span>◉</span>Mensajes</button><button data-view="explore"><span>▶</span>Videos</button><button data-view="groups"><span>♟</span>Grupos</button><button data-view="profile"><span>●</span>Perfil</button><button data-view="admin"><span>♙</span>Admin</button></nav><button class="logout" id="logout">Cerrar sesión</button></aside>
     <main><header class="topbar"><h2 id="title">Inicio</h2><button id="profileButton" class="me-profile-button"><span id="myName"></span><div id="myAvatar" class="avatar small"></div></button></header>
       <div class="content">
         <section id="peopleView" class="view"><div class="search"><span>⌕</span><input id="quickSearch" placeholder="Buscar persona"></div><div id="peopleGrid" class="grid"></div></section>
         <section id="searchView" class="view hidden"><div class="search"><span>⌕</span><input id="searchInput" placeholder="Escribe un nombre"></div><div id="searchGrid" class="grid"></div></section>
         <section id="chatView" class="view hidden"><div class="chat-layout"><aside class="conversations"><h3>Conversaciones</h3><div id="conversationList"></div></aside><div class="chat"><div id="chatHeader" class="chat-header">Selecciona una conversación</div><div id="messages" class="messages"><div class="chat-empty">Busca una persona y empieza a hablar</div></div><form id="composer" class="composer hidden"><div id="replyPreview" class="reply-preview hidden"></div><div class="chat-tools"><button type="button" id="emojiButton" class="emoji-button" title="Emojis">😀</button><label for="imageInput" class="file-label" title="Imagen, video o audio">📎</label></div><input id="imageInput" type="file" accept="image/*,video/*,audio/*" hidden><input id="messageInput" maxlength="500" autocomplete="off" placeholder="Escribe un mensaje"><button class="send" title="Enviar">➤</button><div id="emojiPicker" class="emoji-picker hidden"></div><div id="imagePreview" class="image-preview hidden"></div></form></div></div></section>
+        <section id="exploreView" class="view hidden">
+          <div class="explore-layout">
+            <div class="explore-composer"><input id="tiktokUrl" type="url" placeholder="Pega un enlace de TikTok"><button id="addTikTok" type="button">Ver video</button></div>
+            <div id="videoGrid" class="video-grid"><div class="feed-empty">Pega un enlace público de TikTok para verlo aquí.</div></div>
+          </div>
+        </section>
         <section id="groupsView" class="view hidden">
           <div class="groups-layout">
             <div class="group-create"><h3>Crear grupo</h3><label for="groupName">Nombre del grupo</label><input id="groupName" maxlength="60" placeholder="Amigos"><label>Integrantes</label><div id="groupMembers" class="member-picker"></div><button id="createGroup" class="primary">Crear grupo</button><div id="groupMessage" class="profile-message"></div></div>
@@ -99,6 +110,7 @@
     </main>
   </section>
   <div id="modal" class="modal-bg hidden"><div class="modal"><h3>Acceso de administrador</h3><p>Escribe la clave de acceso.</p><input id="adminKey" type="password"><div id="adminError" class="error"></div><div class="modal-actions"><button id="closeAdmin" class="cancel">Cancelar</button><button id="confirmAdmin" class="confirm">Entrar</button></div></div></div>
+  <div id="installBanner" class="install-app-banner hidden"><div><strong>Instalar WQMSS</strong><small>Usa la app desde tu pantalla de inicio</small></div><button id="installApp" class="install-app-button">Instalar</button><button id="closeInstall" class="install-close" aria-label="Cerrar">×</button></div>
   <script>
     const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     let current=JSON.parse(sessionStorage.getItem("wqmss_user")||"null"), users=[], activeChat=null, adminKey="", pendingImage="", pendingProfileAvatar="", currentMood="", replyToId=null;
@@ -204,7 +216,7 @@
     window.addEventListener("online",()=>startPresence());
     document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>switchView(b.dataset.view));
     $("#profileButton").onclick=()=>switchView("profile");
-    function switchView(v){document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));document.querySelectorAll(".view").forEach(x=>x.classList.add("hidden"));$("#title").textContent={people:"Inicio",search:"Buscar personas",chat:"Mensajes",groups:"Grupos",profile:"Mi perfil",admin:"Administrador"}[v];$("#"+v+"View").classList.remove("hidden");if(v==="people")renderPeople();if(v==="search")renderSearch();if(v==="chat")loadConversations();if(v==="groups")loadGroups();if(v==="profile")loadProfile()}
+    function switchView(v){document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));document.querySelectorAll(".view").forEach(x=>x.classList.add("hidden"));$("#title").textContent={people:"Inicio",search:"Buscar personas",chat:"Mensajes",explore:"Videos",groups:"Grupos",profile:"Mi perfil",admin:"Administrador"}[v];$("#"+v+"View").classList.remove("hidden");if(v==="people")renderPeople();if(v==="search")renderSearch();if(v==="chat")loadConversations();if(v==="explore")loadTikTokFeed();if(v==="groups")loadGroups();if(v==="profile")loadProfile()}
     function card(u){return `<article class="person"><div class="avatar big">${avatarHtml(u)}</div><strong>${esc(u.name)} ${u.mood?esc(u.mood):""}</strong><small>${esc(u.bio||"Registrado")}</small><div class="person-presence presence-status ${u.isOnline?"online":""}">${presenceText(u)}</div><button data-chat="${u.id}">Enviar mensaje</button></article>`}
     function renderPeople(q=""){const visibleUsers=users.filter(u=>u.id!==current?.id&&u.name.toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,"es"));$("#peopleGrid").innerHTML=visibleUsers.length?visibleUsers.map(card).join(""):'<div class="empty">No hay personas registradas.</div>';bindCards()}
     function renderSearch(q=""){const visibleUsers=users.filter(u=>u.id!==current?.id&&u.name.toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,"es"));$("#searchGrid").innerHTML=visibleUsers.length?visibleUsers.map(card).join(""):'<div class="empty">No se encontró ninguna persona.</div>';bindCards()}
@@ -269,6 +281,41 @@
     $("#storyText").textContent=sessionStorage.getItem("wqmss_story")||"Comparte una frase que desaparece al cerrar sesión.";
     $("#saveStory").onclick=()=>{const text=$("#storyInput").value.trim();if(!text)return;sessionStorage.setItem("wqmss_story",text);$("#storyText").textContent=text;$("#storyInput").value=""};
     $("#saveProfile").onclick=async()=>{const name=$("#profileName").value.trim().replace(/\s+/g," "),bio=$("#profileBio").value.trim();if(name.length<2){$("#profileMessage").textContent="Escribe al menos 2 letras.";return}try{const profile=await api("/api/profile",{method:"POST",body:JSON.stringify({userId:current.id,name,bio,mood:currentMood,avatarUrl:pendingProfileAvatar})});current={...current,...profile};sessionStorage.setItem("wqmss_user",JSON.stringify(current));$("#profileMessage").textContent="Perfil guardado.";$("#myName").textContent=profile.name;$("#myAvatar").innerHTML=avatarHtml(profile);await loadUsers()}catch(x){$("#profileMessage").textContent=x.message}};
+    let installPrompt=null;
+    window.addEventListener("beforeinstallprompt",event=>{
+      event.preventDefault();
+      installPrompt=event;
+      if(!localStorage.getItem("wqmss_install_closed"))$("#installBanner").classList.remove("hidden");
+    });
+    $("#installApp").onclick=async()=>{
+      if(!installPrompt){alert("Abre el menú del navegador y selecciona Instalar aplicación.");return}
+      installPrompt.prompt();
+      await installPrompt.userChoice;
+      $("#installBanner").classList.add("hidden");
+      installPrompt=null;
+    };
+    $("#closeInstall").onclick=()=>{localStorage.setItem("wqmss_install_closed","1");$("#installBanner").classList.add("hidden")};
+    window.addEventListener("appinstalled",()=>$("#installBanner").classList.add("hidden"));
+
+    function loadTikTokFeed(){
+      const links=JSON.parse(localStorage.getItem("wqmss_tiktok_links")||"[]");
+      const grid=$("#videoGrid");
+      if(!links.length){grid.innerHTML='<div class="feed-empty">Pega un enlace público de TikTok para verlo aquí.</div>';return}
+      grid.innerHTML=links.map((url,index)=>{
+        const match=url.match(/\/video\/(\d+)/);
+        if(!match)return "";
+        return `<article class="video-card"><blockquote class="tiktok-embed" cite="${esc(url)}" data-video-id="${match[1]}" style="max-width:605px;min-width:260px"><section></section></blockquote><small>Video TikTok ${index+1}</small></article>`;
+      }).join("");
+      if(!document.querySelector('script[src="https://www.tiktok.com/embed.js"]')){const script=document.createElement("script");script.src="https://www.tiktok.com/embed.js";script.async=true;document.body.appendChild(script)}else if(window.tiktokEmbedLoad)window.tiktokEmbedLoad();
+    }
+    $("#addTikTok").onclick=()=>{
+      const url=$("#tiktokUrl").value.trim();
+      if(!/^https?:\/\/(www\.|vm\.|vt\.)?tiktok\.com\//i.test(url)){alert("Pega un enlace válido de TikTok.");return}
+      const links=JSON.parse(localStorage.getItem("wqmss_tiktok_links")||"[]");
+      if(!links.includes(url)){links.unshift(url);localStorage.setItem("wqmss_tiktok_links",JSON.stringify(links.slice(0,12)))}
+      $("#tiktokUrl").value="";
+      loadTikTokFeed();
+    };
     setInterval(()=>{if(current&&$("#chatView").classList.contains("hidden")===false){loadConversations();loadMessages()}},2500);
     $("#openAdmin").onclick=()=>{if(!$("#adminPanel").classList.contains("hidden"))return loadAdmin();$("#modal").classList.remove("hidden");setTimeout(()=>$("#adminKey").focus(),50)};
     $("#closeAdmin").onclick=()=>$("#modal").classList.add("hidden");$("#adminKey").onkeydown=e=>{if(e.key==="Enter")confirmAdmin()};
