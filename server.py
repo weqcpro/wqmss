@@ -349,6 +349,16 @@ def init_database():
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS recovery_hash TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS mood TEXT NOT NULL DEFAULT ''")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS banner TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS coins INTEGER NOT NULL DEFAULT 25")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS streak INTEGER NOT NULL DEFAULT 0")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS last_checkin_date TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS last_spin_date TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS badge TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS avatar_frame TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS owned_items TEXT NOT NULL DEFAULT '[]'")
                 cur.execute("ALTER TABLE wqmss_stories ADD COLUMN IF NOT EXISTS image_url TEXT")
                 cur.execute("ALTER TABLE wqmss_feed_items ADD COLUMN IF NOT EXISTS media_url TEXT")
                 cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'direct'")
@@ -492,18 +502,121 @@ def revoke_session(token):
 
 
 # ---------- Users & Auth DB ----------
+SHOP_ITEMS = [
+    {"id": "badge_fire", "slot": "badge", "name": "Insignia Fuego", "value": "🔥", "price": 30},
+    {"id": "badge_bolt", "slot": "badge", "name": "Insignia Rayo", "value": "⚡", "price": 50},
+    {"id": "badge_star", "slot": "badge", "name": "Insignia Estrella", "value": "⭐", "price": 70},
+    {"id": "badge_gem", "slot": "badge", "name": "Insignia Diamante", "value": "💎", "price": 100},
+    {"id": "badge_crown", "slot": "badge", "name": "Insignia Corona VIP", "value": "👑", "price": 150},
+    {"id": "frame_gold", "slot": "frame", "name": "Marco Dorado", "value": "gold", "price": 40},
+    {"id": "frame_neon", "slot": "frame", "name": "Marco Neón", "value": "neon", "price": 60},
+    {"id": "frame_rainbow", "slot": "frame", "name": "Marco Arcoíris VIP", "value": "rainbow", "price": 120},
+    {"id": "banner_aurora", "slot": "banner", "name": "Banner Aurora", "value": "linear-gradient(135deg,#00c6ff,#0072ff,#7f00ff)", "price": 45},
+    {"id": "banner_sunset", "slot": "banner", "name": "Banner Atardecer", "value": "linear-gradient(135deg,#ff512f,#f09819,#ff6a88)", "price": 45},
+    {"id": "banner_galaxy", "slot": "banner", "name": "Banner Galaxia VIP", "value": "linear-gradient(135deg,#090979,#6d28d9,#ec4899)", "price": 80},
+]
+
+SITE_CONFIG_KEYS = (
+    "announcement", "supportUrl", "supportText",
+    "sponsorTitle", "sponsorDesc", "sponsorUrl", "sponsorBtn",
+    "adsenseClient", "adsenseSlot",
+)
+
+
+def parse_owned(raw):
+    if isinstance(raw, list):
+        return raw
+    try:
+        v = json.loads(raw or "[]")
+        return v if isinstance(v, list) else []
+    except Exception:
+        return []
+
+
+def get_site_config():
+    cfg = {}
+    for k in SITE_CONFIG_KEYS:
+        cfg[k] = (_load_setting(f"site_{k}") or "").strip()
+    return cfg
+
+
+def is_user_admin(user_id):
+    if not user_id:
+        return False
+    if DATABASE_URL and psycopg is not None:
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT is_admin, is_banned FROM wqmss_users WHERE id=%s", (user_id,))
+                row = cur.fetchone()
+                return bool(row and row[0] and not row[1])
+    u = next((x for x in DATA["users"] if x["id"] == user_id), None)
+    return bool(u and u.get("isAdmin") and not u.get("isBanned"))
+
+
+def is_user_banned(user_id):
+    if not user_id:
+        return False
+    if DATABASE_URL and psycopg is not None:
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT is_banned FROM wqmss_users WHERE id=%s", (user_id,))
+                row = cur.fetchone()
+                return bool(row and row[0])
+    u = next((x for x in DATA["users"] if x["id"] == user_id), None)
+    return bool(u and u.get("isBanned"))
+
+
+def delete_user_cascade(target_id):
+    if DATABASE_URL and psycopg is not None:
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM wqmss_reports WHERE reporter_id=%s OR target_id=%s", (target_id, target_id))
+                cur.execute("UPDATE wqmss_messages SET reply_to_id=NULL WHERE reply_to_id IN (SELECT id FROM wqmss_messages WHERE sender_id=%s)", (target_id,))
+                cur.execute("DELETE FROM wqmss_messages WHERE sender_id=%s", (target_id,))
+                cur.execute("DELETE FROM wqmss_messages WHERE chat_id IN (SELECT id FROM wqmss_chats WHERE kind='direct' AND (user1_id=%s OR user2_id=%s))", (target_id, target_id))
+                cur.execute("DELETE FROM wqmss_chats WHERE kind='direct' AND (user1_id=%s OR user2_id=%s)", (target_id, target_id))
+                cur.execute("UPDATE wqmss_chats SET created_by=NULL WHERE created_by=%s", (target_id,))
+                cur.execute("DELETE FROM wqmss_messages WHERE chat_id IN (SELECT id FROM wqmss_chats WHERE kind='group' AND user1_id=%s)", (target_id,))
+                cur.execute("DELETE FROM wqmss_chats WHERE kind='group' AND user1_id=%s", (target_id,))
+                cur.execute("DELETE FROM wqmss_users WHERE id=%s", (target_id,))
+    else:
+        direct_ids = {c["id"] for c in DATA["chats"] if c.get("kind", "direct") == "direct" and target_id in c["members"]}
+        DATA["messages"] = [m for m in DATA["messages"] if m["chatId"] not in direct_ids and m["senderId"] != target_id]
+        DATA["chats"] = [c for c in DATA["chats"] if c["id"] not in direct_ids]
+        for c in DATA["chats"]:
+            c["members"] = [m for m in c["members"] if m != target_id]
+        DATA["sessions"] = {k: v for k, v in DATA["sessions"].items() if v.get("userId") != target_id}
+        DATA["blocks"] = [b for b in DATA["blocks"] if b["blockerId"] != target_id and b["blockedId"] != target_id]
+        DATA["reports"] = [r for r in DATA["reports"] if r["reporterId"] != target_id and r["targetId"] != target_id]
+        DATA["stories"] = [s for s in DATA["stories"] if s["userId"] != target_id]
+        del_items = {f["id"] for f in DATA["feedItems"] if f["userId"] == target_id}
+        DATA["feedItems"] = [f for f in DATA["feedItems"] if f["userId"] != target_id]
+        DATA["feedLikes"] = [lk for lk in DATA["feedLikes"] if lk["userId"] != target_id and lk["itemId"] not in del_items]
+        DATA["feedComments"] = [c for c in DATA["feedComments"] if c["userId"] != target_id and c["itemId"] not in del_items]
+        DATA["pushSubs"] = [s for s in DATA.get("pushSubs", []) if s.get("userId") != target_id]
+        DATA["users"] = [u for u in DATA["users"] if u["id"] != target_id]
+        save_data(DATA)
+
+
 def db_find_user_by_name(name):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, password_hash, bio, avatar_url, email, recovery_hash, mood, created_at
+                SELECT id, name, password_hash, bio, avatar_url, email, recovery_hash, mood, banner,
+                       is_admin, is_banned, is_verified, coins, streak, last_checkin_date, last_spin_date,
+                       badge, avatar_frame, owned_items, created_at
                 FROM wqmss_users WHERE lower(name)=lower(%s)
             """, (name,))
             row = cur.fetchone()
             return {
                 "id": row[0], "name": row[1], "passwordHash": row[2],
                 "bio": row[3] or "", "avatarUrl": row[4], "email": row[5],
-                "recoveryHash": row[6], "mood": row[7] or "", "createdAt": row[8].isoformat(),
+                "recoveryHash": row[6], "mood": row[7] or "", "banner": row[8] or "",
+                "isAdmin": bool(row[9]), "isBanned": bool(row[10]), "isVerified": bool(row[11]),
+                "coins": int(row[12] or 0), "streak": int(row[13] or 0),
+                "lastCheckinDate": row[14] or "", "lastSpinDate": row[15] or "",
+                "badge": row[16] or "", "avatarFrame": row[17] or "",
+                "ownedItems": parse_owned(row[18]), "createdAt": row[19].isoformat(),
             } if row else None
 
 
@@ -511,14 +624,21 @@ def db_find_user_by_email(email):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, password_hash, bio, avatar_url, email, recovery_hash, mood, created_at
+                SELECT id, name, password_hash, bio, avatar_url, email, recovery_hash, mood, banner,
+                       is_admin, is_banned, is_verified, coins, streak, last_checkin_date, last_spin_date,
+                       badge, avatar_frame, owned_items, created_at
                 FROM wqmss_users WHERE lower(email)=lower(%s)
             """, (email,))
             row = cur.fetchone()
             return {
                 "id": row[0], "name": row[1], "passwordHash": row[2],
                 "bio": row[3] or "", "avatarUrl": row[4], "email": row[5],
-                "recoveryHash": row[6], "mood": row[7] or "", "createdAt": row[8].isoformat(),
+                "recoveryHash": row[6], "mood": row[7] or "", "banner": row[8] or "",
+                "isAdmin": bool(row[9]), "isBanned": bool(row[10]), "isVerified": bool(row[11]),
+                "coins": int(row[12] or 0), "streak": int(row[13] or 0),
+                "lastCheckinDate": row[14] or "", "lastSpinDate": row[15] or "",
+                "badge": row[16] or "", "avatarFrame": row[17] or "",
+                "ownedItems": parse_owned(row[18]), "createdAt": row[19].isoformat(),
             } if row else None
 
 
@@ -553,28 +673,51 @@ def db_reset_password(email, recovery_code, new_password):
             return {"id": row[0], "name": row[1]} if row else None
 
 
-def db_users():
+def db_users(include_private=False):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, bio, avatar_url, mood, banner, is_online, last_seen_at, created_at
-                FROM wqmss_users ORDER BY name
+                SELECT id, name, bio, avatar_url, mood, banner, is_online, last_seen_at,
+                       is_admin, is_banned, is_verified, coins, streak, badge, avatar_frame, email, created_at
+                FROM wqmss_users ORDER BY is_admin DESC, name
             """)
-            return [{
-                "id": r[0], "name": r[1], "bio": r[2] or "", "avatarUrl": r[3],
-                "mood": r[4] or "", "banner": r[5] or "",
-                **presence_payload(r[6], r[7]), "createdAt": r[8].isoformat(),
-            } for r in cur.fetchall()]
+            out = []
+            for r in cur.fetchall():
+                item = {
+                    "id": r[0], "name": r[1], "bio": r[2] or "", "avatarUrl": r[3],
+                    "mood": r[4] or "", "banner": r[5] or "",
+                    **presence_payload(r[6], r[7]),
+                    "isAdmin": bool(r[8]), "isBanned": bool(r[9]), "isVerified": bool(r[10]),
+                    "badge": r[13] or "", "avatarFrame": r[14] or "",
+                    "createdAt": r[16].isoformat(),
+                }
+                if include_private:
+                    item["coins"] = int(r[11] or 0)
+                    item["streak"] = int(r[12] or 0)
+                    item["email"] = r[15] or ""
+                out.append(item)
+            return out
 
 
-def json_public_user(u):
-    return {
+def json_public_user(u, include_private=False):
+    item = {
         "id": u["id"], "name": u["name"], "bio": u.get("bio", ""),
         "avatarUrl": u.get("avatarUrl"), "mood": u.get("mood", ""),
         "banner": u.get("banner", ""),
         **presence_payload(u.get("isOnline"), u.get("lastSeenAt")),
+        "isAdmin": bool(u.get("isAdmin")), "isBanned": bool(u.get("isBanned")),
+        "isVerified": bool(u.get("isVerified")),
+        "badge": u.get("badge", ""), "avatarFrame": u.get("avatarFrame", ""),
         "createdAt": u.get("createdAt"),
     }
+    if include_private:
+        item["coins"] = int(u.get("coins", 25))
+        item["streak"] = int(u.get("streak", 0))
+        item["email"] = u.get("email", "")
+        item["lastCheckinDate"] = u.get("lastCheckinDate", "")
+        item["lastSpinDate"] = u.get("lastSpinDate", "")
+        item["ownedItems"] = parse_owned(u.get("ownedItems", []))
+    return item
 
 
 def db_set_presence(user_id, online):
@@ -600,7 +743,9 @@ def db_get_profile(user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, bio, avatar_url, email, mood, banner, is_online, last_seen_at, created_at
+                SELECT id, name, bio, avatar_url, email, mood, banner, is_online, last_seen_at,
+                       is_admin, is_banned, is_verified, coins, streak, last_checkin_date, last_spin_date,
+                       badge, avatar_frame, owned_items, created_at
                 FROM wqmss_users WHERE id=%s
             """, (user_id,))
             row = cur.fetchone()
@@ -609,7 +754,11 @@ def db_get_profile(user_id):
             return {
                 "id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3],
                 "email": row[4], "mood": row[5] or "", "banner": row[6] or "",
-                "createdAt": row[9].isoformat(),
+                "isAdmin": bool(row[9]), "isBanned": bool(row[10]), "isVerified": bool(row[11]),
+                "coins": int(row[12] or 0), "streak": int(row[13] or 0),
+                "lastCheckinDate": row[14] or "", "lastSpinDate": row[15] or "",
+                "badge": row[16] or "", "avatarFrame": row[17] or "",
+                "ownedItems": parse_owned(row[18]), "createdAt": row[19].isoformat(),
                 **presence_payload(row[7], row[8]),
             }
 
@@ -623,14 +772,18 @@ def db_update_profile(user_id, name, bio, avatar_url, mood="", banner=""):
             cur.execute(
                 """UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s, mood=%s, banner=%s
                    WHERE id=%s
-                   RETURNING id, name, bio, avatar_url, mood, banner, is_online, last_seen_at, created_at""",
+                   RETURNING id, name, bio, avatar_url, mood, banner, is_online, last_seen_at,
+                             is_admin, is_verified, coins, streak, badge, avatar_frame, owned_items, created_at""",
                 (name, bio[:160], avatar_url, mood[:30], banner[:160], user_id),
             )
             row = cur.fetchone()
             return {
                 "id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3],
                 "mood": row[4] or "", "banner": row[5] or "",
-                "createdAt": row[8].isoformat(),
+                "isAdmin": bool(row[8]), "isVerified": bool(row[9]),
+                "coins": int(row[10] or 0), "streak": int(row[11] or 0),
+                "badge": row[12] or "", "avatarFrame": row[13] or "",
+                "ownedItems": parse_owned(row[14]), "createdAt": row[15].isoformat(),
                 **presence_payload(row[6], row[7]),
             }
 
@@ -1017,16 +1170,24 @@ class Handler(BaseHTTPRequestHandler):
         if not uid:
             self.send_json(401, {"error": "Sesión expirada. Inicia sesión de nuevo."})
             return None
+        if is_user_banned(uid):
+            revoke_session(token)
+            self.send_json(403, {"error": "Tu cuenta ha sido suspendida por el administrador."})
+            return None
         return uid
 
     def require_admin(self, body=None):
         key = self.headers.get("X-Admin-Key", "")
         if not key and isinstance(body, dict):
             key = str(body.get("key", ""))
-        if not secrets.compare_digest(str(key), str(ADMIN_KEY)):
-            self.send_json(401, {"error": "Clave de administrador incorrecta"})
-            return False
-        return True
+        if key and secrets.compare_digest(str(key), str(ADMIN_KEY)):
+            return True
+        token = self.get_bearer_token(body)
+        uid = lookup_session_user_id(token)
+        if uid and is_user_admin(uid):
+            return True
+        self.send_json(401, {"error": "Acceso exclusivo para el Super Administrador."})
+        return False
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -1233,11 +1394,69 @@ class Handler(BaseHTTPRequestHandler):
                     **presence_payload(other.get("isOnline") if other else False, other.get("lastSeenAt") if other else None),
                 })
             return
+        if url.path == "/api/site-config":
+            with lock:
+                self.send_json(200, get_site_config())
+            return
+        if url.path == "/api/shop":
+            auth_uid = self.require_user()
+            if not auth_uid:
+                return
+            with lock:
+                prof = db_get_profile(auth_uid) if (DATABASE_URL and psycopg is not None) else json_public_user(next((u for u in DATA["users"] if u["id"] == auth_uid), {}), include_private=True)
+                self.send_json(200, {
+                    "items": SHOP_ITEMS,
+                    "coins": (prof or {}).get("coins", 0),
+                    "streak": (prof or {}).get("streak", 0),
+                    "lastCheckinDate": (prof or {}).get("lastCheckinDate", ""),
+                    "lastSpinDate": (prof or {}).get("lastSpinDate", ""),
+                    "todayUtc": now_utc().date().isoformat(),
+                    "ownedItems": (prof or {}).get("ownedItems", []),
+                    "badge": (prof or {}).get("badge", ""),
+                    "avatarFrame": (prof or {}).get("avatarFrame", ""),
+                    "banner": (prof or {}).get("banner", ""),
+                })
+            return
+        if url.path == "/api/admin/stats":
+            if not self.require_admin():
+                return
+            with lock:
+                if DATABASE_URL and psycopg is not None:
+                    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                        with conn.cursor() as cur:
+                            def cnt(sql):
+                                cur.execute(sql)
+                                return int(cur.fetchone()[0])
+                            cutoff = now_utc() - timedelta(hours=24)
+                            cur.execute("SELECT COUNT(*) FROM wqmss_stories WHERE created_at > %s", (cutoff,))
+                            st_cnt = int(cur.fetchone()[0])
+                            self.send_json(200, {
+                                "users": cnt("SELECT COUNT(*) FROM wqmss_users"),
+                                "online": cnt("SELECT COUNT(*) FROM wqmss_users WHERE is_online=TRUE AND last_seen_at > now() - interval '90 seconds'"),
+                                "banned": cnt("SELECT COUNT(*) FROM wqmss_users WHERE is_banned=TRUE"),
+                                "messages": cnt("SELECT COUNT(*) FROM wqmss_messages"),
+                                "groups": cnt("SELECT COUNT(*) FROM wqmss_chats WHERE kind='group'"),
+                                "feed": cnt("SELECT COUNT(*) FROM wqmss_feed_items"),
+                                "stories": st_cnt,
+                                "reports": cnt("SELECT COUNT(*) FROM wqmss_reports"),
+                            })
+                            return
+                self.send_json(200, {
+                    "users": len(DATA["users"]),
+                    "online": sum(1 for u in DATA["users"] if presence_payload(u.get("isOnline"), u.get("lastSeenAt"))["isOnline"]),
+                    "banned": sum(1 for u in DATA["users"] if u.get("isBanned")),
+                    "messages": len(DATA["messages"]),
+                    "groups": sum(1 for c in DATA["chats"] if c.get("kind") == "group"),
+                    "feed": len(DATA["feedItems"]),
+                    "stories": len(get_active_stories()),
+                    "reports": len(DATA["reports"]),
+                })
+            return
         if url.path == "/api/admin/users":
             if not self.require_admin():
                 return
             with lock:
-                users = db_users() if (DATABASE_URL and psycopg is not None) else [json_public_user(u) for u in DATA["users"]]
+                users = db_users(include_private=True) if (DATABASE_URL and psycopg is not None) else [json_public_user(u, include_private=True) for u in DATA["users"]]
                 self.send_json(200, {"users": users})
             return
         if url.path == "/api/admin/reports":
@@ -1335,24 +1554,26 @@ class Handler(BaseHTTPRequestHandler):
                         if not user or not verify_password(password, user["passwordHash"]):
                             self.send_json(401, {"error": "Usuario/correo o contraseña incorrectos."})
                             return
+                        if user.get("isBanned"):
+                            self.send_json(403, {"error": "Tu cuenta ha sido suspendida por el administrador."})
+                            return
                         db_set_presence(user["id"], True)
                         token = create_session(user["id"])
-                        self.send_json(200, {
-                            "id": user["id"], "name": user["name"], "email": user.get("email"),
-                            "bio": user.get("bio", ""), "mood": user.get("mood", ""),
-                            "avatarUrl": user.get("avatarUrl"), "token": token,
-                        })
+                        out = {k: v for k, v in user.items() if k not in ("passwordHash", "recoveryHash")}
+                        out["token"] = token
+                        self.send_json(200, out)
                     else:
                         user = next((u for u in DATA["users"] if u["name"].casefold() == identifier.casefold() or u.get("email", "").casefold() == identifier.lower()), None)
                         if not user or not verify_password(password, user.get("passwordHash", "")):
                             self.send_json(401, {"error": "Usuario/correo o contraseña incorrectos."})
                             return
+                        if user.get("isBanned"):
+                            self.send_json(403, {"error": "Tu cuenta ha sido suspendida por el administrador."})
+                            return
                         token = create_session(user["id"])
-                        self.send_json(200, {
-                            "id": user["id"], "name": user["name"], "email": user.get("email"),
-                            "bio": user.get("bio", ""), "mood": user.get("mood", ""),
-                            "avatarUrl": user.get("avatarUrl"), "token": token,
-                        })
+                        out = json_public_user(user, include_private=True)
+                        out["token"] = token
+                        self.send_json(200, out)
                 return
 
             if url.path == "/api/logout":
@@ -1396,6 +1617,168 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.require_admin(body):
                     return
                 self.send_json(200, {"ok": True})
+                return
+
+            if url.path == "/api/admin/claim":
+                key = self.headers.get("X-Admin-Key", "") or str(body.get("key", ""))
+                if not key or not secrets.compare_digest(str(key), str(ADMIN_KEY)):
+                    self.send_json(401, {"error": "Clave maestra incorrecta."})
+                    return
+                auth_uid = self.require_user(body)
+                if not auth_uid:
+                    return
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("UPDATE wqmss_users SET is_admin=TRUE, is_verified=TRUE WHERE id=%s", (auth_uid,))
+                    else:
+                        u = next((x for x in DATA["users"] if x["id"] == auth_uid), None)
+                        if u:
+                            u["isAdmin"] = True
+                            u["isVerified"] = True
+                            save_data(DATA)
+                self.send_json(200, {"ok": True, "isAdmin": True, "isVerified": True})
+                return
+
+            if url.path == "/api/admin/user-action":
+                if not self.require_admin(body):
+                    return
+                target_id = int(body["targetId"])
+                action = str(body.get("action", ""))
+                amount = int(body.get("amount", 0) or 0)
+                with lock:
+                    if action == "delete":
+                        delete_user_cascade(target_id)
+                        self.send_json(200, {"ok": True})
+                        return
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                if action == "verify":
+                                    cur.execute("UPDATE wqmss_users SET is_verified=TRUE WHERE id=%s", (target_id,))
+                                elif action == "unverify":
+                                    cur.execute("UPDATE wqmss_users SET is_verified=FALSE WHERE id=%s", (target_id,))
+                                elif action == "make_admin":
+                                    cur.execute("UPDATE wqmss_users SET is_admin=TRUE WHERE id=%s", (target_id,))
+                                elif action == "remove_admin":
+                                    cur.execute("UPDATE wqmss_users SET is_admin=FALSE WHERE id=%s", (target_id,))
+                                elif action == "ban":
+                                    cur.execute("UPDATE wqmss_users SET is_banned=TRUE, is_online=FALSE WHERE id=%s", (target_id,))
+                                    cur.execute("DELETE FROM wqmss_sessions WHERE user_id=%s", (target_id,))
+                                elif action == "unban":
+                                    cur.execute("UPDATE wqmss_users SET is_banned=FALSE WHERE id=%s", (target_id,))
+                                elif action == "add_coins":
+                                    cur.execute("UPDATE wqmss_users SET coins=GREATEST(0, coins+%s) WHERE id=%s", (amount, target_id))
+                                else:
+                                    self.send_json(400, {"error": "Acción no válida."})
+                                    return
+                    else:
+                        u = next((x for x in DATA["users"] if x["id"] == target_id), None)
+                        if not u:
+                            self.send_json(404, {"error": "Usuario no encontrado."})
+                            return
+                        if action == "verify": u["isVerified"] = True
+                        elif action == "unverify": u["isVerified"] = False
+                        elif action == "make_admin": u["isAdmin"] = True
+                        elif action == "remove_admin": u["isAdmin"] = False
+                        elif action == "ban":
+                            u["isBanned"] = True; u["isOnline"] = False
+                            DATA["sessions"] = {k: v for k, v in DATA["sessions"].items() if v.get("userId") != target_id}
+                        elif action == "unban": u["isBanned"] = False
+                        elif action == "add_coins": u["coins"] = max(0, int(u.get("coins", 0)) + amount)
+                        else:
+                            self.send_json(400, {"error": "Acción no válida."})
+                            return
+                        save_data(DATA)
+                self.send_json(200, {"ok": True})
+                return
+
+            if url.path == "/api/admin/reset-users":
+                if not self.require_admin(body):
+                    return
+                if str(body.get("confirm", "")).strip().upper() != "BORRAR":
+                    self.send_json(400, {"error": "Escribe BORRAR para confirmar."})
+                    return
+                keep_uid = lookup_session_user_id(self.get_bearer_token(body))
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                if keep_uid:
+                                    cur.execute("SELECT id FROM wqmss_users WHERE id<>%s AND is_admin=FALSE", (keep_uid,))
+                                else:
+                                    cur.execute("SELECT id FROM wqmss_users WHERE is_admin=FALSE")
+                                ids = [r[0] for r in cur.fetchall()]
+                        for uid in ids:
+                            delete_user_cascade(uid)
+                        self.send_json(200, {"ok": True, "deleted": len(ids)})
+                        return
+                    ids = [u["id"] for u in DATA["users"] if u["id"] != keep_uid and not u.get("isAdmin")]
+                    for uid in ids:
+                        delete_user_cascade(uid)
+                    self.send_json(200, {"ok": True, "deleted": len(ids)})
+                return
+
+            if url.path == "/api/admin/report/delete":
+                if not self.require_admin(body):
+                    return
+                rid = int(body["reportId"])
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("DELETE FROM wqmss_reports WHERE id=%s", (rid,))
+                    else:
+                        DATA["reports"] = [r for r in DATA["reports"] if r["id"] != rid]
+                        save_data(DATA)
+                self.send_json(200, {"ok": True})
+                return
+
+            if url.path == "/api/admin/feed/delete":
+                if not self.require_admin(body):
+                    return
+                iid = int(body["itemId"])
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("DELETE FROM wqmss_feed_items WHERE id=%s", (iid,))
+                    else:
+                        DATA["feedItems"] = [x for x in DATA["feedItems"] if x["id"] != iid]
+                        DATA["feedLikes"] = [lk for lk in DATA["feedLikes"] if lk["itemId"] != iid]
+                        DATA["feedComments"] = [c for c in DATA["feedComments"] if c["itemId"] != iid]
+                        save_data(DATA)
+                self.send_json(200, {"ok": True})
+                return
+
+            if url.path == "/api/admin/story/delete":
+                if not self.require_admin(body):
+                    return
+                sid = int(body["storyId"])
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("DELETE FROM wqmss_stories WHERE id=%s", (sid,))
+                    else:
+                        DATA["stories"] = [s for s in DATA["stories"] if s["id"] != sid]
+                        save_data(DATA)
+                self.send_json(200, {"ok": True})
+                return
+
+            if url.path == "/api/admin/settings":
+                if not self.require_admin(body):
+                    return
+                with lock:
+                    for k in SITE_CONFIG_KEYS:
+                        if k in body:
+                            val = str(body.get(k, "") or "").strip()[:500]
+                            if k in ("supportUrl", "sponsorUrl") and val and not re.match(r"^https?://", val, re.I):
+                                self.send_json(400, {"error": f"El enlace de {k} debe empezar con https:// o http://"})
+                                return
+                            _save_setting(f"site_{k}", val)
+                    self.send_json(200, get_site_config())
                 return
 
             # ---- Authenticated Routes ----
@@ -1640,6 +2023,156 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True})
                 return
 
+            if url.path == "/api/coins/checkin":
+                today = now_utc().date().isoformat()
+                yesterday = (now_utc().date() - timedelta(days=1)).isoformat()
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("SELECT coins, streak, last_checkin_date FROM wqmss_users WHERE id=%s", (auth_uid,))
+                                r = cur.fetchone()
+                                if (r[2] or "") == today:
+                                    self.send_json(400, {"error": "Ya reclamaste tu recompensa de hoy."})
+                                    return
+                                new_streak = (int(r[1] or 0) + 1) if (r[2] or "") == yesterday else 1
+                                reward = min(50, 10 + (new_streak - 1) * 5)
+                                new_coins = int(r[0] or 0) + reward
+                                cur.execute("UPDATE wqmss_users SET coins=%s, streak=%s, last_checkin_date=%s WHERE id=%s", (new_coins, new_streak, today, auth_uid))
+                        self.send_json(200, {"reward": reward, "coins": new_coins, "streak": new_streak, "lastCheckinDate": today})
+                        return
+                    u = next((x for x in DATA["users"] if x["id"] == auth_uid), None)
+                    if not u:
+                        self.send_json(404, {"error": "Usuario no encontrado"})
+                        return
+                    if u.get("lastCheckinDate", "") == today:
+                        self.send_json(400, {"error": "Ya reclamaste tu recompensa de hoy."})
+                        return
+                    new_streak = (int(u.get("streak", 0)) + 1) if u.get("lastCheckinDate", "") == yesterday else 1
+                    reward = min(50, 10 + (new_streak - 1) * 5)
+                    u["coins"] = int(u.get("coins", 25)) + reward
+                    u["streak"] = new_streak
+                    u["lastCheckinDate"] = today
+                    save_data(DATA)
+                    self.send_json(200, {"reward": reward, "coins": u["coins"], "streak": new_streak, "lastCheckinDate": today})
+                return
+
+            if url.path == "/api/coins/spin":
+                today = now_utc().date().isoformat()
+                prizes = [5, 10, 10, 15, 15, 25, 40, 75]
+                prize = secrets.choice(prizes)
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("SELECT coins, last_spin_date FROM wqmss_users WHERE id=%s", (auth_uid,))
+                                r = cur.fetchone()
+                                if (r[1] or "") == today:
+                                    self.send_json(400, {"error": "Ya usaste tu giro gratis de hoy. Vuelve mañana."})
+                                    return
+                                new_coins = int(r[0] or 0) + prize
+                                cur.execute("UPDATE wqmss_users SET coins=%s, last_spin_date=%s WHERE id=%s", (new_coins, today, auth_uid))
+                        self.send_json(200, {"prize": prize, "coins": new_coins, "lastSpinDate": today})
+                        return
+                    u = next((x for x in DATA["users"] if x["id"] == auth_uid), None)
+                    if not u:
+                        self.send_json(404, {"error": "Usuario no encontrado"})
+                        return
+                    if u.get("lastSpinDate", "") == today:
+                        self.send_json(400, {"error": "Ya usaste tu giro gratis de hoy. Vuelve mañana."})
+                        return
+                    u["coins"] = int(u.get("coins", 25)) + prize
+                    u["lastSpinDate"] = today
+                    save_data(DATA)
+                    self.send_json(200, {"prize": prize, "coins": u["coins"], "lastSpinDate": today})
+                return
+
+            if url.path == "/api/shop/buy":
+                item_id = str(body.get("itemId", ""))
+                item = next((x for x in SHOP_ITEMS if x["id"] == item_id), None)
+                if not item:
+                    self.send_json(404, {"error": "Artículo no encontrado."})
+                    return
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("SELECT coins, owned_items FROM wqmss_users WHERE id=%s", (auth_uid,))
+                                r = cur.fetchone()
+                                coins = int(r[0] or 0)
+                                owned = parse_owned(r[1])
+                                if item_id in owned:
+                                    self.send_json(400, {"error": "Ya tienes este artículo."})
+                                    return
+                                if coins < item["price"]:
+                                    self.send_json(400, {"error": f"Te faltan {item['price'] - coins} monedas."})
+                                    return
+                                coins -= item["price"]
+                                owned.append(item_id)
+                                col = {"badge": "badge", "frame": "avatar_frame", "banner": "banner"}[item["slot"]]
+                                cur.execute(f"UPDATE wqmss_users SET coins=%s, owned_items=%s, {col}=%s WHERE id=%s", (coins, json.dumps(owned), item["value"], auth_uid))
+                        self.send_json(200, {"ok": True, "coins": coins, "ownedItems": owned, "equipped": item})
+                        return
+                    u = next((x for x in DATA["users"] if x["id"] == auth_uid), None)
+                    owned = parse_owned(u.get("ownedItems", []))
+                    coins = int(u.get("coins", 25))
+                    if item_id in owned:
+                        self.send_json(400, {"error": "Ya tienes este artículo."})
+                        return
+                    if coins < item["price"]:
+                        self.send_json(400, {"error": f"Te faltan {item['price'] - coins} monedas."})
+                        return
+                    u["coins"] = coins - item["price"]
+                    owned.append(item_id)
+                    u["ownedItems"] = owned
+                    key = {"badge": "badge", "frame": "avatarFrame", "banner": "banner"}[item["slot"]]
+                    u[key] = item["value"]
+                    save_data(DATA)
+                    self.send_json(200, {"ok": True, "coins": u["coins"], "ownedItems": owned, "equipped": item})
+                return
+
+            if url.path == "/api/shop/equip":
+                item_id = str(body.get("itemId", ""))
+                unequip_slot = str(body.get("unequipSlot", ""))
+                if unequip_slot in ("badge", "frame"):
+                    with lock:
+                        col = "badge" if unequip_slot == "badge" else "avatar_frame"
+                        if DATABASE_URL and psycopg is not None:
+                            with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                                with conn.cursor() as cur:
+                                    cur.execute(f"UPDATE wqmss_users SET {col}='' WHERE id=%s", (auth_uid,))
+                        else:
+                            u = next((x for x in DATA["users"] if x["id"] == auth_uid), None)
+                            if u:
+                                u["badge" if unequip_slot == "badge" else "avatarFrame"] = ""
+                                save_data(DATA)
+                    self.send_json(200, {"ok": True})
+                    return
+                item = next((x for x in SHOP_ITEMS if x["id"] == item_id), None)
+                if not item:
+                    self.send_json(404, {"error": "Artículo no encontrado."})
+                    return
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("SELECT owned_items FROM wqmss_users WHERE id=%s", (auth_uid,))
+                                owned = parse_owned(cur.fetchone()[0])
+                                if item_id not in owned:
+                                    self.send_json(403, {"error": "Primero debes comprar este artículo."})
+                                    return
+                                col = {"badge": "badge", "frame": "avatar_frame", "banner": "banner"}[item["slot"]]
+                                cur.execute(f"UPDATE wqmss_users SET {col}=%s WHERE id=%s", (item["value"], auth_uid))
+                    else:
+                        u = next((x for x in DATA["users"] if x["id"] == auth_uid), None)
+                        if item_id not in parse_owned(u.get("ownedItems", [])):
+                            self.send_json(403, {"error": "Primero debes comprar este artículo."})
+                            return
+                        u[{"badge": "badge", "frame": "avatarFrame", "banner": "banner"}[item["slot"]]] = item["value"]
+                        save_data(DATA)
+                    self.send_json(200, {"ok": True, "equipped": item})
+                return
+
             if url.path == "/api/account/delete":
                 password = str(body.get("password", ""))
                 if not password:
@@ -1654,36 +2187,14 @@ class Handler(BaseHTTPRequestHandler):
                                 if not row or not verify_password(password, row[0]):
                                     self.send_json(401, {"error": "Contraseña incorrecta."})
                                     return
-                                cur.execute("DELETE FROM wqmss_reports WHERE reporter_id=%s OR target_id=%s", (auth_uid, auth_uid))
-                                cur.execute("UPDATE wqmss_messages SET reply_to_id=NULL WHERE reply_to_id IN (SELECT id FROM wqmss_messages WHERE sender_id=%s)", (auth_uid,))
-                                cur.execute("DELETE FROM wqmss_messages WHERE sender_id=%s", (auth_uid,))
-                                cur.execute("DELETE FROM wqmss_messages WHERE chat_id IN (SELECT id FROM wqmss_chats WHERE kind='direct' AND (user1_id=%s OR user2_id=%s))", (auth_uid, auth_uid))
-                                cur.execute("DELETE FROM wqmss_chats WHERE kind='direct' AND (user1_id=%s OR user2_id=%s)", (auth_uid, auth_uid))
-                                cur.execute("UPDATE wqmss_chats SET created_by=NULL WHERE created_by=%s", (auth_uid,))
-                                cur.execute("DELETE FROM wqmss_messages WHERE chat_id IN (SELECT id FROM wqmss_chats WHERE kind='group' AND user1_id=%s)", (auth_uid,))
-                                cur.execute("DELETE FROM wqmss_chats WHERE kind='group' AND user1_id=%s", (auth_uid,))
-                                cur.execute("DELETE FROM wqmss_users WHERE id=%s", (auth_uid,))
+                        delete_user_cascade(auth_uid)
                         self.send_json(200, {"ok": True})
                     else:
                         user = next((u for u in DATA["users"] if u["id"] == auth_uid), None)
                         if not user or not verify_password(password, user.get("passwordHash", "")):
                             self.send_json(401, {"error": "Contraseña incorrecta."})
                             return
-                        direct_ids = {c["id"] for c in DATA["chats"] if c.get("kind", "direct") == "direct" and auth_uid in c["members"]}
-                        DATA["messages"] = [m for m in DATA["messages"] if m["chatId"] not in direct_ids and m["senderId"] != auth_uid]
-                        DATA["chats"] = [c for c in DATA["chats"] if c["id"] not in direct_ids]
-                        for c in DATA["chats"]:
-                            c["members"] = [m for m in c["members"] if m != auth_uid]
-                        DATA["sessions"] = {k: v for k, v in DATA["sessions"].items() if v.get("userId") != auth_uid}
-                        DATA["blocks"] = [b for b in DATA["blocks"] if b["blockerId"] != auth_uid and b["blockedId"] != auth_uid]
-                        DATA["reports"] = [r for r in DATA["reports"] if r["reporterId"] != auth_uid and r["targetId"] != auth_uid]
-                        DATA["stories"] = [s for s in DATA["stories"] if s["userId"] != auth_uid]
-                        del_items = {f["id"] for f in DATA["feedItems"] if f["userId"] == auth_uid}
-                        DATA["feedItems"] = [f for f in DATA["feedItems"] if f["userId"] != auth_uid]
-                        DATA["feedLikes"] = [lk for lk in DATA["feedLikes"] if lk["userId"] != auth_uid and lk["itemId"] not in del_items]
-                        DATA["feedComments"] = [c for c in DATA["feedComments"] if c["userId"] != auth_uid and c["itemId"] not in del_items]
-                        DATA["users"] = [u for u in DATA["users"] if u["id"] != auth_uid]
-                        save_data(DATA)
+                        delete_user_cascade(auth_uid)
                         self.send_json(200, {"ok": True})
                 return
 
@@ -1732,17 +2243,21 @@ class Handler(BaseHTTPRequestHandler):
 
             if url.path == "/api/feed/delete":
                 item_id = int(body["itemId"])
+                admin_ok = is_user_admin(auth_uid)
                 with lock:
                     if DATABASE_URL and psycopg is not None:
                         with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
                             with conn.cursor() as cur:
-                                cur.execute("DELETE FROM wqmss_feed_items WHERE id=%s AND user_id=%s RETURNING id", (item_id, auth_uid))
+                                if admin_ok:
+                                    cur.execute("DELETE FROM wqmss_feed_items WHERE id=%s RETURNING id", (item_id,))
+                                else:
+                                    cur.execute("DELETE FROM wqmss_feed_items WHERE id=%s AND user_id=%s RETURNING id", (item_id, auth_uid))
                                 if not cur.fetchone():
                                     self.send_json(403, {"error": "Solo puedes borrar tus propios videos."})
                                     return
                     else:
                         before = len(DATA["feedItems"])
-                        DATA["feedItems"] = [x for x in DATA["feedItems"] if not (x["id"] == item_id and x["userId"] == auth_uid)]
+                        DATA["feedItems"] = [x for x in DATA["feedItems"] if not (x["id"] == item_id and (admin_ok or x["userId"] == auth_uid))]
                         if len(DATA["feedItems"]) == before:
                             self.send_json(403, {"error": "Solo puedes borrar tus propios videos."})
                             return
