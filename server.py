@@ -207,6 +207,9 @@ def init_database():
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS email TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS recovery_hash TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS mood TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS banner TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_stories ADD COLUMN IF NOT EXISTS image_url TEXT")
+                cur.execute("ALTER TABLE wqmss_feed_items ADD COLUMN IF NOT EXISTS media_url TEXT")
                 cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'direct'")
                 cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS name TEXT")
                 cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS avatar_url TEXT")
@@ -401,12 +404,13 @@ def db_users():
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, bio, avatar_url, mood, is_online, last_seen_at, created_at
+                SELECT id, name, bio, avatar_url, mood, banner, is_online, last_seen_at, created_at
                 FROM wqmss_users ORDER BY name
             """)
             return [{
                 "id": r[0], "name": r[1], "bio": r[2] or "", "avatarUrl": r[3],
-                "mood": r[4] or "", **presence_payload(r[5], r[6]), "createdAt": r[7].isoformat(),
+                "mood": r[4] or "", "banner": r[5] or "",
+                **presence_payload(r[6], r[7]), "createdAt": r[8].isoformat(),
             } for r in cur.fetchall()]
 
 
@@ -414,6 +418,7 @@ def json_public_user(u):
     return {
         "id": u["id"], "name": u["name"], "bio": u.get("bio", ""),
         "avatarUrl": u.get("avatarUrl"), "mood": u.get("mood", ""),
+        "banner": u.get("banner", ""),
         **presence_payload(u.get("isOnline"), u.get("lastSeenAt")),
         "createdAt": u.get("createdAt"),
     }
@@ -442,7 +447,7 @@ def db_get_profile(user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, bio, avatar_url, email, mood, is_online, last_seen_at, created_at
+                SELECT id, name, bio, avatar_url, email, mood, banner, is_online, last_seen_at, created_at
                 FROM wqmss_users WHERE id=%s
             """, (user_id,))
             row = cur.fetchone()
@@ -450,28 +455,30 @@ def db_get_profile(user_id):
                 return None
             return {
                 "id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3],
-                "email": row[4], "mood": row[5] or "", "createdAt": row[8].isoformat(),
-                **presence_payload(row[6], row[7]),
+                "email": row[4], "mood": row[5] or "", "banner": row[6] or "",
+                "createdAt": row[9].isoformat(),
+                **presence_payload(row[7], row[8]),
             }
 
 
-def db_update_profile(user_id, name, bio, avatar_url, mood=""):
+def db_update_profile(user_id, name, bio, avatar_url, mood="", banner=""):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM wqmss_users WHERE lower(name)=lower(%s) AND id<>%s", (name, user_id))
             if cur.fetchone():
                 return None
             cur.execute(
-                """UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s, mood=%s
+                """UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s, mood=%s, banner=%s
                    WHERE id=%s
-                   RETURNING id, name, bio, avatar_url, mood, is_online, last_seen_at, created_at""",
-                (name, bio[:160], avatar_url, mood[:30], user_id),
+                   RETURNING id, name, bio, avatar_url, mood, banner, is_online, last_seen_at, created_at""",
+                (name, bio[:160], avatar_url, mood[:30], banner[:160], user_id),
             )
             row = cur.fetchone()
             return {
                 "id": row[0], "name": row[1], "bio": row[2] or "", "avatarUrl": row[3],
-                "mood": row[4] or "", "createdAt": row[7].isoformat(),
-                **presence_payload(row[5], row[6]),
+                "mood": row[4] or "", "banner": row[5] or "",
+                "createdAt": row[8].isoformat(),
+                **presence_payload(row[6], row[7]),
             }
 
 
@@ -723,7 +730,7 @@ def get_active_stories():
         with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
             with conn.cursor() as cur:
                 cur.execute("""
-                    SELECT s.id, s.user_id, u.name, u.avatar_url, u.mood, s.text, s.created_at
+                    SELECT s.id, s.user_id, u.name, u.avatar_url, u.mood, s.text, s.image_url, s.created_at
                     FROM wqmss_stories s
                     JOIN wqmss_users u ON u.id=s.user_id
                     WHERE s.created_at > %s
@@ -731,7 +738,7 @@ def get_active_stories():
                 """, (cutoff,))
                 return [{
                     "id": r[0], "userId": r[1], "userName": r[2], "avatarUrl": r[3],
-                    "mood": r[4] or "", "text": r[5], "createdAt": r[6].isoformat(),
+                    "mood": r[4] or "", "text": r[5], "imageUrl": r[6], "createdAt": r[7].isoformat(),
                 } for r in cur.fetchall()]
     out = []
     for s in sorted(DATA["stories"], key=lambda x: x["id"], reverse=True):
@@ -744,18 +751,18 @@ def get_active_stories():
             "userName": u["name"] if u else "Usuario",
             "avatarUrl": u.get("avatarUrl") if u else None,
             "mood": u.get("mood", "") if u else "",
-            "text": s["text"], "createdAt": s["createdAt"],
+            "text": s["text"], "imageUrl": s.get("imageUrl"), "createdAt": s["createdAt"],
         })
     return out[:40]
 
 
-# ---------- Shared TikTok Feed ----------
+# ---------- Shared TikTok & Uploaded Video Feed ----------
 def get_feed_items(viewer_id):
     if DATABASE_URL and psycopg is not None:
         with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
             with conn.cursor() as cur:
                 cur.execute("""
-                    SELECT f.id, f.user_id, u.name, u.avatar_url, f.type, f.tt_user, f.video_id, f.url, f.caption, f.created_at
+                    SELECT f.id, f.user_id, u.name, u.avatar_url, f.type, f.tt_user, f.video_id, f.url, f.media_url, f.caption, f.created_at
                     FROM wqmss_feed_items f
                     JOIN wqmss_users u ON u.id=f.user_id
                     ORDER BY f.id DESC LIMIT 30
@@ -784,7 +791,7 @@ def get_feed_items(viewer_id):
                 return [{
                     "id": r[0], "userId": r[1], "authorName": r[2], "authorAvatar": r[3],
                     "type": r[4], "user": r[5], "videoId": r[6], "url": r[7],
-                    "caption": r[8], "createdAt": r[9].isoformat(),
+                    "mediaUrl": r[8], "caption": r[9], "createdAt": r[10].isoformat(),
                     "likesCount": likes_count.get(r[0], 0),
                     "likedByMe": r[0] in liked_by_me,
                     "comments": comments_map.get(r[0], []),
@@ -803,7 +810,8 @@ def get_feed_items(viewer_id):
             "id": f["id"], "userId": f["userId"],
             "authorName": au.get("name", "Usuario"), "authorAvatar": au.get("avatarUrl"),
             "type": f["type"], "user": f["user"], "videoId": f.get("videoId", ""),
-            "url": f["url"], "caption": f.get("caption", ""), "createdAt": f["createdAt"],
+            "url": f["url"], "mediaUrl": f.get("mediaUrl"),
+            "caption": f.get("caption", ""), "createdAt": f["createdAt"],
             "likesCount": len(likes),
             "likedByMe": any(lk["userId"] == viewer_id for lk in likes),
             "comments": comments,
@@ -880,6 +888,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/icon.svg":
             self.send_file(BASE_DIR / "icon.svg", "image/svg+xml")
+            return
+        if url.path in ("/icon-192.png", "/icon-512.png", "/icon-512-maskable.png", "/apple-touch-icon.png"):
+            self.send_file(BASE_DIR / url.path.lstrip("/"), "image/png")
+            return
+        if url.path in ("/privacy", "/privacy.html"):
+            self.send_file(BASE_DIR / "privacy.html", "text/html; charset=utf-8")
             return
         if url.path == "/api/tiktok/resolve":
             raw_url = parse_qs(url.query).get("url", [""])[0]
@@ -1369,22 +1383,106 @@ class Handler(BaseHTTPRequestHandler):
 
             if url.path == "/api/stories":
                 text = str(body.get("text", "")).strip()[:160]
-                if not text:
-                    self.send_json(400, {"error": "Escribe algo para tu estado."})
+                image_url = str(body.get("imageUrl", "")).strip()
+                if image_url and (not image_url.startswith("data:image/") or len(image_url) > 3500000):
+                    self.send_json(400, {"error": "Imagen de estado no válida o muy grande."})
+                    return
+                if not text and not image_url:
+                    self.send_json(400, {"error": "Escribe algo o sube una foto para tu estado."})
                     return
                 with lock:
                     if DATABASE_URL and psycopg is not None:
                         with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
                             with conn.cursor() as cur:
-                                cur.execute("INSERT INTO wqmss_stories(user_id, text) VALUES (%s,%s) RETURNING id, created_at", (auth_uid, text))
+                                cur.execute("INSERT INTO wqmss_stories(user_id, text, image_url) VALUES (%s,%s,%s) RETURNING id, created_at", (auth_uid, text, image_url or None))
                                 r = cur.fetchone()
-                        self.send_json(200, {"id": r[0], "text": text, "createdAt": r[1].isoformat()})
+                        self.send_json(200, {"id": r[0], "text": text, "imageUrl": image_url or None, "createdAt": r[1].isoformat()})
                     else:
-                        story = {"id": DATA["nextStory"], "userId": auth_uid, "text": text, "createdAt": now_utc().isoformat()}
+                        story = {"id": DATA["nextStory"], "userId": auth_uid, "text": text, "imageUrl": image_url or None, "createdAt": now_utc().isoformat()}
                         DATA["nextStory"] += 1
                         DATA["stories"].append(story)
                         save_data(DATA)
                         self.send_json(200, story)
+                return
+
+            if url.path == "/api/feed/upload":
+                media_url = str(body.get("mediaUrl", "")).strip()
+                caption = str(body.get("caption", "")).strip()[:200]
+                if not (media_url.startswith("data:video/") or media_url.startswith("data:image/")):
+                    self.send_json(400, {"error": "Solo se permiten videos (MP4/WebM) o imágenes."})
+                    return
+                if len(media_url) > 6500000:
+                    self.send_json(413, {"error": "El archivo supera el límite permitido (~4.5 MB)."})
+                    return
+                unique_url = f"upload://wqmss/{auth_uid}/{secrets.token_hex(8)}"
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute(
+                                    """INSERT INTO wqmss_feed_items(user_id, type, tt_user, video_id, url, media_url, caption)
+                                       VALUES (%s,'upload','','',%s,%s,%s) RETURNING id, created_at""",
+                                    (auth_uid, unique_url, media_url, caption),
+                                )
+                                r = cur.fetchone()
+                        self.send_json(200, {"id": r[0], "type": "upload", "caption": caption, "createdAt": r[1].isoformat()})
+                    else:
+                        item = {
+                            "id": DATA["nextFeedItem"], "userId": auth_uid, "type": "upload",
+                            "user": "", "videoId": "", "url": unique_url, "mediaUrl": media_url,
+                            "caption": caption, "createdAt": now_utc().isoformat(),
+                        }
+                        DATA["nextFeedItem"] += 1
+                        DATA["feedItems"].append(item)
+                        save_data(DATA)
+                        self.send_json(200, item)
+                return
+
+            if url.path == "/api/account/delete":
+                password = str(body.get("password", ""))
+                if not password:
+                    self.send_json(400, {"error": "Escribe tu contraseña para confirmar."})
+                    return
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("SELECT password_hash FROM wqmss_users WHERE id=%s", (auth_uid,))
+                                row = cur.fetchone()
+                                if not row or not verify_password(password, row[0]):
+                                    self.send_json(401, {"error": "Contraseña incorrecta."})
+                                    return
+                                cur.execute("DELETE FROM wqmss_reports WHERE reporter_id=%s OR target_id=%s", (auth_uid, auth_uid))
+                                cur.execute("UPDATE wqmss_messages SET reply_to_id=NULL WHERE reply_to_id IN (SELECT id FROM wqmss_messages WHERE sender_id=%s)", (auth_uid,))
+                                cur.execute("DELETE FROM wqmss_messages WHERE sender_id=%s", (auth_uid,))
+                                cur.execute("DELETE FROM wqmss_messages WHERE chat_id IN (SELECT id FROM wqmss_chats WHERE kind='direct' AND (user1_id=%s OR user2_id=%s))", (auth_uid, auth_uid))
+                                cur.execute("DELETE FROM wqmss_chats WHERE kind='direct' AND (user1_id=%s OR user2_id=%s)", (auth_uid, auth_uid))
+                                cur.execute("UPDATE wqmss_chats SET created_by=NULL WHERE created_by=%s", (auth_uid,))
+                                cur.execute("DELETE FROM wqmss_messages WHERE chat_id IN (SELECT id FROM wqmss_chats WHERE kind='group' AND user1_id=%s)", (auth_uid,))
+                                cur.execute("DELETE FROM wqmss_chats WHERE kind='group' AND user1_id=%s", (auth_uid,))
+                                cur.execute("DELETE FROM wqmss_users WHERE id=%s", (auth_uid,))
+                        self.send_json(200, {"ok": True})
+                    else:
+                        user = next((u for u in DATA["users"] if u["id"] == auth_uid), None)
+                        if not user or not verify_password(password, user.get("passwordHash", "")):
+                            self.send_json(401, {"error": "Contraseña incorrecta."})
+                            return
+                        direct_ids = {c["id"] for c in DATA["chats"] if c.get("kind", "direct") == "direct" and auth_uid in c["members"]}
+                        DATA["messages"] = [m for m in DATA["messages"] if m["chatId"] not in direct_ids and m["senderId"] != auth_uid]
+                        DATA["chats"] = [c for c in DATA["chats"] if c["id"] not in direct_ids]
+                        for c in DATA["chats"]:
+                            c["members"] = [m for m in c["members"] if m != auth_uid]
+                        DATA["sessions"] = {k: v for k, v in DATA["sessions"].items() if v.get("userId") != auth_uid}
+                        DATA["blocks"] = [b for b in DATA["blocks"] if b["blockerId"] != auth_uid and b["blockedId"] != auth_uid]
+                        DATA["reports"] = [r for r in DATA["reports"] if r["reporterId"] != auth_uid and r["targetId"] != auth_uid]
+                        DATA["stories"] = [s for s in DATA["stories"] if s["userId"] != auth_uid]
+                        del_items = {f["id"] for f in DATA["feedItems"] if f["userId"] == auth_uid}
+                        DATA["feedItems"] = [f for f in DATA["feedItems"] if f["userId"] != auth_uid]
+                        DATA["feedLikes"] = [lk for lk in DATA["feedLikes"] if lk["userId"] != auth_uid and lk["itemId"] not in del_items]
+                        DATA["feedComments"] = [c for c in DATA["feedComments"] if c["userId"] != auth_uid and c["itemId"] not in del_items]
+                        DATA["users"] = [u for u in DATA["users"] if u["id"] != auth_uid]
+                        save_data(DATA)
+                        self.send_json(200, {"ok": True})
                 return
 
             if url.path == "/api/feed":
@@ -1509,6 +1607,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(body.get("name", "")).strip()
                 bio = str(body.get("bio", "")).strip()
                 mood = str(body.get("mood", "")).strip()
+                banner = str(body.get("banner", "")).strip()[:160]
                 avatar_url = str(body.get("avatarUrl", "")).strip()
                 if len(name) < 2:
                     self.send_json(400, {"error": "Escribe al menos 2 letras."})
@@ -1521,7 +1620,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 with lock:
                     if DATABASE_URL and psycopg is not None:
-                        profile = db_update_profile(auth_uid, name, bio, avatar_url or None, mood)
+                        profile = db_update_profile(auth_uid, name, bio, avatar_url or None, mood, banner)
                         if not profile:
                             self.send_json(409, {"error": "Ese nombre ya está en uso"})
                             return
@@ -1534,7 +1633,7 @@ class Handler(BaseHTTPRequestHandler):
                         if any(u["id"] != auth_uid and u["name"].casefold() == name.casefold() for u in DATA["users"]):
                             self.send_json(409, {"error": "Ese nombre ya está en uso"})
                             return
-                        user.update({"name": name, "bio": bio[:160], "mood": mood[:30], "avatarUrl": avatar_url or None})
+                        user.update({"name": name, "bio": bio[:160], "mood": mood[:30], "banner": banner, "avatarUrl": avatar_url or None})
                         save_data(DATA)
                         self.send_json(200, json_public_user(user))
                 return

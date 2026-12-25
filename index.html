@@ -8,7 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="WQMSS">
   <link rel="manifest" href="/manifest.json">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <title>WQMSS</title>
   <style>
     :root{
@@ -283,6 +284,29 @@
       .video-iframe{height:480px}
       .install-app-banner{bottom:76px}
     }
+    @keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+    .view:not(.hidden){animation:fadeUp .18s ease-out}
+    .avatar.online-ring{box-shadow:0 0 0 2px var(--card),0 0 0 4px #22c55e}
+    .story-chip{cursor:pointer;transition:transform .12s}.story-chip:hover{transform:translateY(-2px)}
+    .story-chip-img{width:100%;height:78px;object-fit:cover;border-radius:9px;margin:4px 0 6px;display:block}
+    .story-photo-btn{height:38px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:16px;display:grid;place-items:center;cursor:pointer;margin:0!important;flex:none}
+    .story-viewer-img{width:100%;max-height:60vh;object-fit:contain;border-radius:12px;background:#000;display:block;margin:8px 0}
+    .rec-btn{width:40px;height:40px;border:0;border-radius:10px;background:var(--hover);color:var(--ink);font-size:18px;display:grid;place-items:center;flex:none}
+    .rec-btn.recording{background:#ef4444;color:white;animation:pulseRec 1s infinite}
+    @keyframes pulseRec{0%,100%{opacity:1}50%{opacity:.6}}
+    .rec-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--danger-bg);color:var(--danger-ink);border:1px solid var(--danger-line);border-radius:10px;padding:6px 10px;margin-bottom:7px;font-size:13px;font-weight:700}
+    .rec-bar button{border:0;border-radius:8px;padding:4px 10px;font-weight:800;font-size:12px}
+    .feed-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .feed-upload-btn{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font-size:12px;font-weight:700;cursor:pointer;margin:0!important}
+    .feed-mode-btn{height:36px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--soft-blue);color:var(--soft-blue-ink);font-size:12px;font-weight:800}
+    .video-grid.reels{max-height:78vh;overflow-y:auto;scroll-snap-type:y mandatory;padding-right:4px}
+    .video-grid.reels .video-card{scroll-snap-align:start;min-height:72vh;display:flex;flex-direction:column;justify-content:space-between}
+    .video-upload{width:100%;max-height:560px;border-radius:12px;background:#000;display:block}
+    .banner-row{display:flex;gap:8px;flex-wrap:wrap}
+    .banner-row button{width:46px;height:28px;border:2px solid var(--card);border-radius:8px;box-shadow:0 0 0 1px var(--line)}
+    .privacy-link{display:block;text-align:center;margin-top:14px;font-size:12px;color:var(--muted);text-decoration:none}
+    .privacy-link:hover{color:var(--blue);text-decoration:underline}
+    .delete-account-btn{width:100%;height:40px;margin-top:8px;border:1px solid var(--danger-line);border-radius:11px;background:transparent;color:var(--danger-ink);font-size:12px;font-weight:700}
   </style>
 </head>
 <body data-theme="light">
@@ -309,6 +333,7 @@
         <div id="authError" class="error"></div>
         <div id="recoverySuccess" class="recovery-success hidden"></div>
       </form>
+      <a class="privacy-link" href="/privacy" target="_blank" rel="noopener">Política de Privacidad</a>
     </div>
   </section>
 
@@ -338,9 +363,12 @@
           <div class="stories-card">
             <div class="stories-head"><strong>Estados (24 h)</strong><small id="storiesCount" style="color:var(--muted)"></small></div>
             <form id="quickStoryForm" class="story-mini-form">
+              <label for="storyPhotoInput" class="story-photo-btn" title="Añadir foto al estado">📷</label>
+              <input id="storyPhotoInput" type="file" accept="image/*" hidden>
               <input id="quickStoryInput" maxlength="160" placeholder="Comparte un estado con todos (dura 24 h)">
               <button type="submit">Publicar</button>
             </form>
+            <div id="storyPhotoPreview" class="hidden" style="font-size:12px;color:var(--blue);margin-bottom:8px;text-align:left"></div>
             <div id="storiesRow" class="stories-row"></div>
           </div>
           <div class="search"><span>⌕</span><input id="quickSearch" placeholder="Buscar persona"></div>
@@ -361,10 +389,12 @@
               <div id="composerWrap" class="composer-wrap hidden">
                 <div id="replyBanner" class="composer-banner hidden"><span id="replyBannerText"></span><button type="button" id="cancelReply">×</button></div>
                 <div id="editBanner" class="composer-banner hidden"><span id="editBannerText">Editando mensaje</span><button type="button" id="cancelEdit">×</button></div>
+                <div id="recBanner" class="rec-bar hidden"><span id="recTimer">● Grabando 0:00</span><div style="display:flex;gap:6px"><button type="button" id="recCancel" style="background:var(--card);color:var(--ink)">Cancelar</button><button type="button" id="recStop" style="background:#ef4444;color:white">Enviar</button></div></div>
                 <form id="composer" class="composer">
                   <div class="chat-tools">
                     <button type="button" id="emojiButton" class="emoji-button" title="Emojis">😀</button>
                     <label for="imageInput" class="file-label" title="Imagen, video o audio">📎</label>
+                    <button type="button" id="recBtn" class="rec-btn" title="Nota de voz">🎤</button>
                   </div>
                   <input id="imageInput" type="file" accept="image/*,video/*,audio/*" hidden>
                   <input id="messageInput" maxlength="500" autocomplete="off" placeholder="Escribe un mensaje">
@@ -385,7 +415,12 @@
                 <button id="addTikTok" type="button">Publicar</button>
               </div>
               <input id="tiktokCaption" maxlength="200" placeholder="Comentario opcional para el feed compartido">
-              <p class="explore-help">Todos los usuarios ven este feed. Acepta videos públicos (incluidos <code>vm.tiktok.com</code> / <code>vt.tiktok.com</code>) y perfiles <code>@usuario</code>.</p>
+              <div class="feed-toolbar">
+                <label for="feedUploadInput" class="feed-upload-btn">📹 Subir video/foto</label>
+                <input id="feedUploadInput" type="file" accept="video/mp4,video/webm,image/*" hidden>
+                <button type="button" id="toggleFeedMode" class="feed-mode-btn">📱 Vista vertical</button>
+              </div>
+              <p class="explore-help">Todos ven este feed: pega un enlace de TikTok (<code>www/vm/vt</code>), un <code>@usuario</code>, o sube tu propio video corto (máx. ~4.5 MB).</p>
               <div id="tiktokError" class="explore-error"></div>
             </div>
             <div id="videoGrid" class="video-grid"></div>
@@ -425,10 +460,13 @@
               <textarea id="profileBio" maxlength="160" placeholder="Escribe algo sobre ti"></textarea>
               <div class="fun-zone"><h3>Zona divertida</h3><div id="dailyQuote" class="daily-quote"></div><div class="dice-row"><div id="diceFace" class="dice">🎲</div><button type="button" id="diceButton" class="dice-button">Lanzar dado</button></div></div>
               <div class="story-box"><strong>Estado compartido (24 h)</strong><p style="font-size:12px;margin:4px 0 8px">Lo verán todos tus contactos en Inicio.</p><input id="storyInput" maxlength="160" placeholder="¿Qué pasa hoy?"><button type="button" id="saveStory" class="primary">Publicar estado</button></div>
+              <div class="fun-zone"><h3>Banner del perfil</h3><div id="bannerRow" class="banner-row"></div></div>
               <div class="fun-zone"><h3>Tema</h3><div class="theme-row"><button type="button" data-theme="light" class="theme-light" title="Claro"></button><button type="button" data-theme="dark" class="theme-dark" title="Oscuro"></button><button type="button" data-theme="purple" class="theme-purple" title="Morado"></button></div></div>
               <div id="profileMessage" class="profile-message"></div>
               <button id="saveProfile" class="primary">Guardar perfil</button>
               <button id="profileLogout" type="button" class="logout-profile">Cerrar sesión</button>
+              <button id="openDeleteAccount" type="button" class="delete-account-btn">Eliminar mi cuenta</button>
+              <a class="privacy-link" href="/privacy" target="_blank" rel="noopener">Política de Privacidad</a>
             </div>
           </div>
         </section>
@@ -459,6 +497,12 @@
   <!-- Group Manage modal -->
   <div id="groupModal" class="modal-bg hidden"><div class="modal" id="groupModalBody"></div></div>
 
+  <!-- Story Viewer modal -->
+  <div id="storyModal" class="modal-bg hidden"><div class="modal" id="storyModalBody"></div></div>
+
+  <!-- Delete Account modal -->
+  <div id="deleteModal" class="modal-bg hidden"><div class="modal"><h3>Eliminar cuenta</h3><p>Esta acción borrará permanentemente tu perfil, mensajes, estados y videos publicados. Escribe tu contraseña para confirmar.</p><input id="deletePassword" type="password" placeholder="Tu contraseña"><div id="deleteError" class="error"></div><div class="modal-actions"><button type="button" id="cancelDelete" class="cancel">Cancelar</button><button type="button" id="confirmDelete" class="danger-btn" style="flex:1">Eliminar definitivamente</button></div></div></div>
+
   <!-- Install Banner -->
   <div id="installBanner" class="install-app-banner hidden"><div><strong id="installTitle">Instalar WQMSS</strong><small id="installText">Usa la app desde tu pantalla de inicio</small></div><button id="installApp" class="install-app-button">Instalar</button><button id="closeInstall" class="install-close" aria-label="Cerrar">×</button></div>
 
@@ -472,7 +516,17 @@
       }catch{return null}
     }
     let current=loadStoredSession(), users=[], blockedIds=[], activeChat=null, activeChatMeta=null;
-    let adminKey="", pendingImage="", pendingProfileAvatar="", currentMood="", replyToId=null, editingMessageId=null;
+    let adminKey="", pendingImage="", pendingProfileAvatar="", pendingStoryImage="", currentMood="", currentBanner="", replyToId=null, editingMessageId=null;
+    let feedMode=localStorage.getItem("wqmss_feed_mode")||"list", cachedStories=[];
+    let mediaRecorder=null, recChunks=[], recTimerId=null, recSeconds=0, recCanceled=false;
+    const BANNERS=[
+      "linear-gradient(135deg,#2563eb,#7c3aed,#ec4899)",
+      "linear-gradient(135deg,#0ea5e9,#22c55e)",
+      "linear-gradient(135deg,#f97316,#ec4899)",
+      "linear-gradient(135deg,#111827,#334155)",
+      "linear-gradient(135deg,#6366f1,#06b6d4)",
+      "linear-gradient(135deg,#e11d48,#f59e0b)"
+    ];
     let openReactFor=null, openCommentsFor=new Set(), conversationSignatures={}, lastMessageCount=0, lastTypingSent=0;
     let presenceTimer=null, presenceHiddenTimer=null, installPrompt=null;
 
@@ -667,14 +721,41 @@
     async function loadStories(){
       try{
         const d=await api("/api/stories");
-        const list=d.stories||[];
-        $("#storiesCount").textContent=list.length?`${list.length} activo${list.length===1?"":"s"}`:"";
-        $("#storiesRow").innerHTML=list.length?list.map(s=>`<article class="story-chip"><div class="story-chip-top"><div class="avatar small">${avatarHtml({name:s.userName,avatarUrl:s.avatarUrl})}</div><strong>${esc(s.userName)} ${esc(s.mood||"")}</strong></div><p>${esc(s.text)}</p><small>${esc(relTime(s.createdAt))}</small></article>`).join(""):`<small style="color:var(--muted);padding:4px 0">Aún no hay estados en las últimas 24 h.</small>`;
+        cachedStories=d.stories||[];
+        $("#storiesCount").textContent=cachedStories.length?`${cachedStories.length} activo${cachedStories.length===1?"":"s"}`:"";
+        $("#storiesRow").innerHTML=cachedStories.length?cachedStories.map((s,i)=>`<article class="story-chip" data-open-story="${i}"><div class="story-chip-top"><div class="avatar small">${avatarHtml({name:s.userName,avatarUrl:s.avatarUrl})}</div><strong>${esc(s.userName)} ${esc(s.mood||"")}</strong></div>${s.imageUrl?`<img class="story-chip-img" src="${esc(s.imageUrl)}" alt="Estado">`:""}${s.text?`<p>${esc(s.text)}</p>`:""}<small>${esc(relTime(s.createdAt))}</small></article>`).join(""):`<small style="color:var(--muted);padding:4px 0">Aún no hay estados en las últimas 24 h.</small>`;
+        document.querySelectorAll("[data-open-story]").forEach(el=>el.onclick=()=>openStoryModal(Number(el.dataset.openStory)));
       }catch{}
     }
+    function openStoryModal(idx){
+      const s=cachedStories[idx];if(!s)return;
+      $("#storyModalBody").innerHTML=`
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+          <div class="avatar small">${avatarHtml({name:s.userName,avatarUrl:s.avatarUrl})}</div>
+          <div><strong>${esc(s.userName)} ${esc(s.mood||"")}</strong><small style="display:block;color:var(--muted)">${esc(relTime(s.createdAt))}</small></div>
+        </div>
+        ${s.imageUrl?`<img class="story-viewer-img" src="${esc(s.imageUrl)}" alt="Estado">`:""}
+        ${s.text?`<p style="font-size:15px;color:var(--ink);text-align:center">${esc(s.text)}</p>`:""}
+        <button type="button" class="secondary" id="stClose">Cerrar</button>`;
+      $("#storyModal").classList.remove("hidden");
+      $("#stClose").onclick=()=>$("#storyModal").classList.add("hidden");
+    }
+    $("#storyPhotoInput").onchange=async e=>{
+      const f=e.target.files?.[0];if(!f||!f.type.startsWith("image/"))return;
+      try{
+        pendingStoryImage=await compressImageFile(f);
+        $("#storyPhotoPreview").innerHTML=`Foto adjunta lista <button type="button" id="clearStoryPhoto" style="border:0;background:transparent;color:var(--danger-ink);font-weight:800">× Quitar</button>`;
+        $("#storyPhotoPreview").classList.remove("hidden");
+        $("#clearStoryPhoto").onclick=()=>{pendingStoryImage="";$("#storyPhotoPreview").classList.add("hidden");$("#storyPhotoInput").value=""};
+      }catch(x){alert(x.message)}
+    };
     async function publishStory(text,inputEl){
-      const val=text.trim();if(!val)return;
-      try{await api("/api/stories",{method:"POST",body:JSON.stringify({text:val})});inputEl.value="";loadStories()}catch(x){alert(x.message)}
+      const val=text.trim();if(!val&&!pendingStoryImage)return;
+      try{
+        await api("/api/stories",{method:"POST",body:JSON.stringify({text:val,imageUrl:pendingStoryImage})});
+        inputEl.value="";pendingStoryImage="";$("#storyPhotoPreview").classList.add("hidden");$("#storyPhotoInput").value="";
+        loadStories();
+      }catch(x){alert(x.message)}
     }
     $("#quickStoryForm").onsubmit=e=>{e.preventDefault();publishStory($("#quickStoryInput").value,$("#quickStoryInput"))};
     $("#saveStory").onclick=()=>publishStory($("#storyInput").value,$("#storyInput"));
@@ -683,7 +764,7 @@
       const isBlocked=blockedIds.includes(u.id);
       return `<article class="person">
         <button type="button" class="person-open" data-user-modal="${u.id}">
-          <div class="avatar big">${avatarHtml(u)}</div>
+          <div class="avatar big ${u.isOnline?"online-ring":""}">${avatarHtml(u)}</div>
           <strong>${esc(u.name)} ${u.mood?esc(u.mood):""}</strong>
           <small>${esc(u.bio||(isBlocked?"Bloqueado":"Registrado"))}</small>
           <div class="person-presence presence-status ${u.isOnline?"online":""}">${presenceText(u)}</div>
@@ -715,8 +796,9 @@
       const u=users.find(x=>x.id===userId);if(!u)return;
       const isBlocked=blockedIds.includes(userId);
       $("#userModalBody").innerHTML=`
+        <div style="height:64px;border-radius:12px;margin-bottom:-36px;background:${esc(u.banner||BANNERS[0])}"></div>
         <div style="text-align:center">
-          <div class="avatar big">${avatarHtml(u)}</div>
+          <div class="avatar big ${u.isOnline?"online-ring":""}" style="position:relative;border:3px solid var(--card)">${avatarHtml(u)}</div>
           <h3>${esc(u.name)} ${u.mood?esc(u.mood):""}</h3>
           <div class="presence-status ${u.isOnline?"online":""}" style="margin:4px 0 8px">${presenceText(u)}</div>
           <p style="text-align:center">${esc(u.bio||"Sin descripción todavía.")}</p>
@@ -773,7 +855,7 @@
         $("#conversationList").innerHTML=chats.map(c=>{
           const sub=c.kind==="group"?"Grupo":(c.isOnline?"En línea":(c.lastSeenAt?"Últ. vez: "+relTime(c.lastSeenAt):""));
           return `<button class="conversation ${c.id===activeChat?"active":""}" data-chat-id="${c.id}">
-            <div class="avatar small">${avatarHtml({name:c.otherName,avatarUrl:c.avatarUrl})}</div>
+            <div class="avatar small ${c.isOnline?"online-ring":""}">${avatarHtml({name:c.otherName,avatarUrl:c.avatarUrl})}</div>
             <div class="conv-info">
               <div class="conv-top"><strong>${esc(c.otherName)}</strong>${c.unreadCount?`<span class="conv-unread">${c.unreadCount}</span>`:""}</div>
               <small>${esc(c.lastMessage||"Inicia la conversación")}</small>
@@ -803,7 +885,7 @@
         activeChatMeta=chat;
         const typing=chat.typingUsers?.length?`<span class="presence-status typing-note">${esc(chat.typingUsers.join(", "))} escribiendo...</span>`:(chat.kind==="group"?`<span class="presence-status">${(chat.members||[]).length} integrantes</span>`:`<span class="presence-status ${chat.isOnline?"online":""}">${presenceText(chat)}</span>`);
         const actionBtn=chat.kind==="group"?`<button type="button" class="chat-head-btn" id="manageGroupBtn">⚙ Gestionar</button>`:(chat.otherId?`<button type="button" class="chat-head-btn" id="viewPeerBtn">Perfil</button>`:"");
-        $("#chatHeader").innerHTML=`<button type="button" class="chat-back" id="chatBack">←</button><button type="button" class="chat-header-main" id="chatHeadOpen"><div class="avatar small">${avatarHtml({name:chat.otherName,avatarUrl:chat.avatarUrl})}</div><div class="chat-header-presence"><strong>${esc(chat.otherName)}</strong>${typing}</div></button>${actionBtn}`;
+        $("#chatHeader").innerHTML=`<button type="button" class="chat-back" id="chatBack">←</button><button type="button" class="chat-header-main" id="chatHeadOpen"><div class="avatar small ${chat.isOnline?"online-ring":""}">${avatarHtml({name:chat.otherName,avatarUrl:chat.avatarUrl})}</div><div class="chat-header-presence"><strong>${esc(chat.otherName)}</strong>${typing}</div></button>${actionBtn}`;
         $("#chatBack").onclick=()=>$("#chatLayout").classList.remove("in-chat");
         if(chat.kind==="direct"&&chat.otherId){
           $("#chatHeadOpen").onclick=()=>openUserModal(chat.otherId);
@@ -919,6 +1001,42 @@
       }catch(x){alert(x.message)}
     };
 
+    // ---- Voice Notes (MediaRecorder) ----
+    function formatSec(s){return `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`}
+    function stopRecUi(){if(recTimerId){clearInterval(recTimerId);recTimerId=null}$("#recBtn").classList.remove("recording");$("#recBanner").classList.add("hidden")}
+    $("#recBtn").onclick=async()=>{
+      if(mediaRecorder&&mediaRecorder.state==="recording"){recCanceled=false;mediaRecorder.stop();return}
+      if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){alert("Tu navegador no soporta notas de voz.");return}
+      try{
+        const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+        recChunks=[];recSeconds=0;recCanceled=false;
+        const mime=MediaRecorder.isTypeSupported("audio/webm")?"audio/webm":(MediaRecorder.isTypeSupported("audio/mp4")?"audio/mp4":"");
+        mediaRecorder=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
+        mediaRecorder.ondataavailable=ev=>{if(ev.data.size>0)recChunks.push(ev.data)};
+        mediaRecorder.onstop=async()=>{
+          stream.getTracks().forEach(t=>t.stop());
+          stopRecUi();
+          if(recCanceled||!recChunks.length||!activeChat)return;
+          const blob=new Blob(recChunks,{type:mediaRecorder.mimeType||"audio/webm"});
+          const reader=new FileReader();
+          reader.onload=async()=>{
+            try{
+              await api("/api/messages",{method:"POST",body:JSON.stringify({chatId:activeChat,text:"🎤 Nota de voz ("+formatSec(recSeconds)+")",imageUrl:reader.result})});
+              loadMessages();loadConversations();
+            }catch(x){alert(x.message)}
+          };
+          reader.readAsDataURL(blob);
+        };
+        mediaRecorder.start();
+        $("#recBtn").classList.add("recording");
+        $("#recTimer").textContent="● Grabando 0:00";
+        $("#recBanner").classList.remove("hidden");
+        recTimerId=setInterval(()=>{recSeconds++;$("#recTimer").textContent="● Grabando "+formatSec(recSeconds);if(recSeconds>=120){recCanceled=false;mediaRecorder.stop()}},1000);
+      }catch{alert("No se pudo acceder al micrófono. Permite el permiso en tu navegador.")}
+    };
+    $("#recCancel").onclick=()=>{if(mediaRecorder&&mediaRecorder.state==="recording"){recCanceled=true;mediaRecorder.stop()}};
+    $("#recStop").onclick=()=>{if(mediaRecorder&&mediaRecorder.state==="recording"){recCanceled=false;mediaRecorder.stop()}};
+
     // ---- Groups ----
     async function loadGroups(){
       if(!current?.token)return;
@@ -957,7 +1075,25 @@
       });
     }
 
-    // ---- Shared TikTok Feed ----
+    // ---- Shared TikTok & Uploaded Video Feed ----
+    function applyFeedMode(){
+      const grid=$("#videoGrid");
+      grid.classList.toggle("reels",feedMode==="reels");
+      $("#toggleFeedMode").textContent=feedMode==="reels"?"☰ Vista lista":"📱 Vista vertical";
+    }
+    $("#toggleFeedMode").onclick=()=>{feedMode=feedMode==="reels"?"list":"reels";localStorage.setItem("wqmss_feed_mode",feedMode);applyFeedMode()};
+    $("#feedUploadInput").onchange=async e=>{
+      const file=e.target.files?.[0], err=$("#tiktokError");if(!file)return;
+      err.textContent="";
+      if(!/^(video|image)\//.test(file.type)){err.textContent="Selecciona un video o imagen.";return}
+      if(file.size>4800000){err.textContent="El archivo debe ser menor de ~4.5 MB.";e.target.value="";return}
+      try{
+        const mediaUrl=await compressImageFile(file);
+        await api("/api/feed/upload",{method:"POST",body:JSON.stringify({mediaUrl,caption:$("#tiktokCaption").value.trim()})});
+        $("#tiktokCaption").value="";e.target.value="";
+        await loadTikTokFeed();
+      }catch(x){err.textContent=x.message}
+    };
     function reloadTikTokEmbedScript(){
       const old=document.querySelector('script[src="https://www.tiktok.com/embed.js"]');
       if(old)old.remove();
@@ -965,15 +1101,18 @@
     }
     async function loadTikTokFeed(){
       const grid=$("#videoGrid");
+      applyFeedMode();
       try{
         const d=await api("/api/feed");
         const items=d.items||[];
-        if(!items.length){grid.innerHTML='<div class="feed-empty">Aún no hay videos compartidos. Pega un enlace de TikTok o @usuario arriba.</div>';return}
+        if(!items.length){grid.innerHTML='<div class="feed-empty">Aún no hay videos compartidos. Pega un enlace de TikTok, @usuario o sube un video/foto arriba.</div>';return}
         let needsCreator=false;
         grid.innerHTML=items.map(item=>{
-          const title=item.type==="video"?`Video de @${item.user||"tiktok"}`:`Perfil @${item.user}`;
+          const title=item.type==="upload"?"Publicación":(item.type==="video"?`Video de @${item.user||"tiktok"}`:`Perfil @${item.user}`);
           let media="";
-          if(item.type==="video"&&item.videoId){
+          if(item.type==="upload"&&item.mediaUrl){
+            media=item.mediaUrl.startsWith("data:video/")?`<video class="video-upload" controls playsinline preload="metadata" src="${esc(item.mediaUrl)}"></video>`:`<img class="video-upload" style="object-fit:contain;max-height:520px" src="${esc(item.mediaUrl)}" alt="${esc(item.caption||"Publicación")}">`;
+          }else if(item.type==="video"&&item.videoId){
             media=`<iframe class="video-iframe" src="https://www.tiktok.com/embed/v2/${encodeURIComponent(item.videoId)}?lang=es" allow="encrypted-media; fullscreen" allowfullscreen loading="lazy" title="${esc(title)}"></iframe>`;
           }else{
             needsCreator=true;
@@ -984,10 +1123,11 @@
             ${(item.comments||[]).map(c=>`<div class="comment-item"><strong>${esc(c.userName)}</strong>${esc(c.text)}</div>`).join("")||'<small style="color:var(--muted)">Sin comentarios aún.</small>'}
             <form class="comment-form" data-comment-form="${item.id}"><input maxlength="300" placeholder="Escribe un comentario"><button type="submit">Enviar</button></form>
           </div>`:"";
+          const openLink=item.type==="upload"?"":`<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Abrir ↗</a>`;
           return `<article class="video-card">
             <div class="video-card-head">
               <div class="video-author"><div class="avatar small">${avatarHtml({name:item.authorName,avatarUrl:item.authorAvatar})}</div><div><strong>${esc(item.authorName)} · ${esc(title)}</strong><small>${esc(relTime(item.createdAt))}</small></div></div>
-              <div class="video-card-actions"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Abrir ↗</a>${item.userId===current.id?`<button type="button" class="video-remove" data-remove-tt="${item.id}">Quitar</button>`:""}</div>
+              <div class="video-card-actions">${openLink}${item.userId===current.id?`<button type="button" class="video-remove" data-remove-tt="${item.id}">Quitar</button>`:""}</div>
             </div>
             ${item.caption?`<p class="video-caption">${esc(item.caption)}</p>`:""}
             ${media}
@@ -1030,13 +1170,23 @@
     };
 
     // ---- Profile & Fun ----
+    function renderBannerPicker(){
+      $("#bannerRow").innerHTML=BANNERS.map(bg=>`<button type="button" data-banner="${esc(bg)}" style="background:${bg};outline:${currentBanner===bg?"2px solid var(--blue)":"none"}" title="Banner"></button>`).join("");
+      document.querySelectorAll("[data-banner]").forEach(b=>b.onclick=()=>{
+        currentBanner=b.dataset.banner;
+        document.querySelector(".profile-hero").style.background=currentBanner;
+        renderBannerPicker();
+      });
+    }
     async function loadProfile(){
       if(!current?.token)return;
       try{
         const p=await api("/api/profile?userId="+encodeURIComponent(current.id));
         saveSession({...current,...p},localStorage.getItem("wqmss_session")!==null);
         $("#profileName").value=p.name||"";$("#profileBio").value=p.bio||"";
-        pendingProfileAvatar=p.avatarUrl||"";currentMood=p.mood||"";
+        pendingProfileAvatar=p.avatarUrl||"";currentMood=p.mood||"";currentBanner=p.banner||BANNERS[0];
+        document.querySelector(".profile-hero").style.background=currentBanner;
+        renderBannerPicker();
         $("#profileAvatar").innerHTML=avatarHtml(p);
         document.querySelectorAll("[data-mood]").forEach(b=>b.classList.toggle("active",b.dataset.mood===currentMood));
         $("#profilePresence").innerHTML=presenceText(p);
@@ -1051,13 +1201,20 @@
       catch(x){alert(x.message)}
     };
     $("#profileLogout").onclick=()=>$("#logout").click();
+    $("#openDeleteAccount").onclick=()=>{$("#deletePassword").value="";$("#deleteError").textContent="";$("#deleteModal").classList.remove("hidden")};
+    $("#cancelDelete").onclick=()=>$("#deleteModal").classList.add("hidden");
+    $("#confirmDelete").onclick=async()=>{
+      const password=$("#deletePassword").value;if(!password){$("#deleteError").textContent="Escribe tu contraseña.";return}
+      try{await api("/api/account/delete",{method:"POST",body:JSON.stringify({password})});$("#deleteModal").classList.add("hidden");alert("Tu cuenta fue eliminada.");forceLogoutLocal()}
+      catch(x){$("#deleteError").textContent=x.message}
+    };
     document.querySelectorAll("[data-mood]").forEach(b=>b.onclick=()=>{currentMood=b.dataset.mood;document.querySelectorAll("[data-mood]").forEach(x=>x.classList.toggle("active",x===b))});
     document.querySelectorAll("[data-theme]").forEach(b=>b.onclick=()=>applyTheme(b.dataset.theme));
     $("#saveProfile").onclick=async()=>{
       const name=$("#profileName").value.trim().replace(/\s+/g," "), bio=$("#profileBio").value.trim();
       if(name.length<2){$("#profileMessage").textContent="Escribe al menos 2 letras.";return}
       try{
-        const p=await api("/api/profile",{method:"POST",body:JSON.stringify({name,bio,mood:currentMood,avatarUrl:pendingProfileAvatar})});
+        const p=await api("/api/profile",{method:"POST",body:JSON.stringify({name,bio,mood:currentMood,banner:currentBanner,avatarUrl:pendingProfileAvatar})});
         saveSession({...current,...p},localStorage.getItem("wqmss_session")!==null);
         $("#profileMessage").textContent="Perfil guardado.";$("#myName").textContent=p.name;$("#myAvatar").innerHTML=avatarHtml(p);loadUsers();
       }catch(x){$("#profileMessage").textContent=x.message}

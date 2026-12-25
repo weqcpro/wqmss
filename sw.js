@@ -1,6 +1,7 @@
-const CACHE = "wqmss-app-v4";
+const CACHE = "wqmss-app-v5";
+const STATIC_ASSETS = ["/", "/manifest.json", "/privacy", "/icon.svg", "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png", "/apple-touch-icon.png"];
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json", "/icon.svg"])));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(STATIC_ASSETS)));
   self.skipWaiting();
 });
 self.addEventListener("activate", event => {
