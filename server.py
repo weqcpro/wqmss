@@ -99,6 +99,7 @@ def init_database():
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS email TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS recovery_hash TEXT")
+                cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS mood TEXT NOT NULL DEFAULT ''")
                 cur.execute("""
                     CREATE UNIQUE INDEX IF NOT EXISTS wqmss_users_email_unique
                     ON wqmss_users(lower(email))
@@ -191,7 +192,7 @@ def db_users():
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, bio, avatar_url, is_online, last_seen_at, created_at
+                SELECT id, name, bio, avatar_url, mood, is_online, last_seen_at, created_at
                 FROM wqmss_users
                 ORDER BY name
             """)
@@ -199,15 +200,16 @@ def db_users():
             now = datetime.now(timezone.utc)
             for row in cur.fetchall():
                 last_seen = row[5]
-                is_online = bool(row[4] and last_seen and (now - last_seen).total_seconds() < 90)
+                is_online = bool(row[5] and last_seen and (now - last_seen).total_seconds() < 90)
                 users.append({
                     "id": row[0],
                     "name": row[1],
                     "bio": row[2] or "",
                     "avatarUrl": row[3],
+                    "mood": row[4] or "",
                     "isOnline": is_online,
                     "lastSeenAt": last_seen.isoformat() if last_seen else None,
-                    "createdAt": row[6].isoformat()
+                    "createdAt": row[7].isoformat()
                 })
             return users
 
@@ -385,43 +387,45 @@ def db_get_profile(user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT id, name, bio, avatar_url, email, is_online, last_seen_at, created_at
+                SELECT id, name, bio, avatar_url, email, mood, is_online, last_seen_at, created_at
                 FROM wqmss_users
                 WHERE id=%s
             """, (user_id,))
             row = cur.fetchone()
             if not row:
                 return None
-            presence = presence_payload(row[5], row[6])
+            presence = presence_payload(row[6], row[7])
             return {
                 "id": row[0],
                 "name": row[1],
                 "bio": row[2] or "",
                 "avatarUrl": row[3],
                 "email": row[4],
-                "createdAt": row[7].isoformat(),
+                "mood": row[5] or "",
+                "createdAt": row[8].isoformat(),
                 **presence
             }
 
 
-def db_update_profile(user_id, name, bio, avatar_url):
+def db_update_profile(user_id, name, bio, avatar_url, mood=""):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM wqmss_users WHERE lower(name)=lower(%s) AND id<>%s", (name, user_id))
             if cur.fetchone():
                 return None
             cur.execute(
-                "UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s WHERE id=%s RETURNING id, name, bio, avatar_url, is_online, last_seen_at, created_at",
-                (name, bio[:160], avatar_url, user_id),
+                "UPDATE wqmss_users SET name=%s, bio=%s, avatar_url=%s, mood=%s WHERE id=%s RETURNING id, name, bio, avatar_url, mood, is_online, last_seen_at, created_at",
+                (name, bio[:160], avatar_url, mood[:30], user_id),
             )
             row = cur.fetchone()
-            presence = presence_payload(row[4], row[5])
+            presence = presence_payload(row[5], row[6])
             return {
                 "id": row[0],
                 "name": row[1],
                 "bio": row[2] or "",
                 "avatarUrl": row[3],
-                "createdAt": row[6].isoformat(),
+                "mood": row[4] or "",
+                "createdAt": row[7].isoformat(),
                 **presence
             }
 
@@ -713,6 +717,7 @@ class Handler(BaseHTTPRequestHandler):
                 user_id = int(body["userId"])
                 name = str(body.get("name", "")).strip()
                 bio = str(body.get("bio", "")).strip()
+                mood = str(body.get("mood", "")).strip()
                 avatar_url = str(body.get("avatarUrl", "")).strip()
                 if len(name) < 2:
                     self.send_json(400, {"error": "Escribe al menos 2 letras."})
@@ -725,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 with lock:
                     if DATABASE_URL:
-                        profile = db_update_profile(user_id, name, bio, avatar_url or None)
+                        profile = db_update_profile(user_id, name, bio, avatar_url or None, mood)
                         if not profile:
                             self.send_json(409, {"error": "Ese nombre ya está en uso"})
                             return
@@ -738,7 +743,7 @@ class Handler(BaseHTTPRequestHandler):
                         if any(u["id"] != user_id and u["name"].casefold() == name.casefold() for u in DATA["users"]):
                             self.send_json(409, {"error": "Ese nombre ya está en uso"})
                             return
-                        user.update({"name": name, "bio": bio, "avatarUrl": avatar_url or None})
+                        user.update({"name": name, "bio": bio, "mood": mood, "avatarUrl": avatar_url or None})
                         save_data(DATA)
                         self.send_json(200, user)
                 return
