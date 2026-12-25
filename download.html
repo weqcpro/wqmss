@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2563eb">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <title>Descargar WQMSS</title>
+  <style>
+    :root{--bg:#f6f7fb;--card:#fff;--ink:#17171c;--muted:#6d6e7b;--line:#e5e7ef;--blue:#2563eb}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);font-family:Segoe UI,Arial,sans-serif;line-height:1.55}
+    main{max-width:680px;margin:28px auto;padding:0 16px}
+    .hero{background:linear-gradient(135deg,#2563eb,#7c3aed);color:white;border-radius:22px;padding:28px 22px;text-align:center;margin-bottom:18px}
+    .hero img{width:84px;height:84px;border-radius:20px;box-shadow:0 10px 25px #00000033}
+    .hero h1{font-family:Georgia,serif;margin:12px 0 4px;font-size:34px}
+    .hero p{margin:0;opacity:.92}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;margin-bottom:14px}
+    .card h2{margin:0 0 8px;font-size:18px}
+    .card ol{margin:8px 0 0;padding-left:20px}
+    .card li{margin:6px 0}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;border:0;border-radius:12px;background:linear-gradient(135deg,#2563eb,#7c3aed);color:white;font-weight:800;font-size:15px;text-decoration:none;cursor:pointer;margin-top:10px}
+    .btn.secondary{background:#eff4ff;color:#2457c5}
+    .muted{color:var(--muted);font-size:13px}
+    .hidden{display:none!important}
+    .back{display:block;text-align:center;margin:18px 0 28px;color:var(--blue);font-weight:700;text-decoration:none}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="hero">
+      <img src="/icon-192.png" alt="WQMSS">
+      <h1>WQMSS</h1>
+      <p>Instálala gratis en Android, iPhone o PC — sin tiendas ni pagos.</p>
+    </div>
+
+    <div class="card">
+      <h2>📲 Instalar ahora (1 clic, gratis)</h2>
+      <p class="muted">Funciona en Android (Chrome) y PC (Chrome / Edge). Abre en pantalla completa como una app normal.</p>
+      <button id="installBtn" class="btn hidden">Instalar WQMSS en este dispositivo</button>
+      <a id="apkBtn" class="btn secondary hidden" href="#" download>Descargar archivo APK para Android</a>
+      <p id="installHint" class="muted" style="margin-top:10px">Si no aparece el botón automático, sigue los pasos de abajo según tu dispositivo.</p>
+    </div>
+
+    <div class="card">
+      <h2>🤖 Android (Chrome o APK)</h2>
+      <ol>
+        <li>Abre <strong>wqmss.onrender.com</strong> en Google Chrome.</li>
+        <li>Toca el menú <strong>⋮</strong> (arriba a la derecha).</li>
+        <li>Elige <strong>Instalar aplicación</strong> o <strong>Añadir a pantalla de inicio</strong>.</li>
+      </ol>
+      <p class="muted" style="margin-top:10px">¿Quieres el archivo <strong>.apk</strong> gratis? Generándolo en <strong>pwabuilder.com</strong> con <code>https://wqmss.onrender.com</code> y subiéndolo a GitHub Releases (luego pones el enlace en la variable <code>WQMSS_APK_URL</code> de Render), aparecerá automáticamente el botón de descarga arriba.</p>
+    </div>
+
+    <div class="card">
+      <h2>🍎 iPhone / iPad (Safari)</h2>
+      <ol>
+        <li>Abre <strong>wqmss.onrender.com</strong> en <strong>Safari</strong>.</li>
+        <li>Toca el botón <strong>Compartir</strong> (cuadrado con flecha hacia arriba).</li>
+        <li>Baja y toca <strong>Añadir a pantalla de inicio</strong> → <strong>Añadir</strong>.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>💻 PC (Windows / Mac)</h2>
+      <ol>
+        <li>Abre <strong>wqmss.onrender.com</strong> en Chrome o Edge.</li>
+        <li>Haz clic en el icono de <strong>Instalar</strong> en la parte derecha de la barra de direcciones.</li>
+      </ol>
+    </div>
+
+    <a class="back" href="/">← Volver a WQMSS</a>
+  </main>
+
+  <script>
+    let deferred = null;
+    window.addEventListener("beforeinstallprompt", e => {
+      e.preventDefault();
+      deferred = e;
+      document.getElementById("installBtn").classList.remove("hidden");
+    });
+    document.getElementById("installBtn").onclick = async () => {
+      if (!deferred) return;
+      deferred.prompt();
+      await deferred.userChoice;
+      deferred = null;
+      document.getElementById("installBtn").classList.add("hidden");
+    };
+    fetch("/api/app-info").then(r => r.json()).then(d => {
+      if (d && d.apkUrl) {
+        const b = document.getElementById("apkBtn");
+        b.href = d.apkUrl;
+        b.classList.remove("hidden");
+      }
+    }).catch(() => {});
+  </script>
+</body>
+</html>

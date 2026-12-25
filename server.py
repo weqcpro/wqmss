@@ -87,6 +87,8 @@ def new_data():
         "feedItems": [],
         "feedLikes": [],
         "feedComments": [],
+        "pushSubs": [],
+        "settings": {},
         "nextUser": 1,
         "nextChat": 1,
         "nextMessage": 1,
@@ -121,6 +123,145 @@ try:
     import psycopg  # type: ignore[import-not-found]
 except ImportError:
     psycopg = None
+
+try:
+    import base64
+    from cryptography.hazmat.primitives import serialization  # type: ignore[import-not-found]
+    from pywebpush import WebPushException, webpush  # type: ignore[import-not-found]
+    from py_vapid import Vapid01 as Vapid  # type: ignore[import-not-found]
+except ImportError:
+    webpush = None
+    WebPushException = Exception
+    Vapid = None
+
+APK_URL = os.environ.get("WQMSS_APK_URL", "").strip()
+VAPID_SUBJECT = os.environ.get("WQMSS_VAPID_SUBJECT", "mailto:admin@wqmss.app").strip()
+
+
+def _load_setting(key):
+    if DATABASE_URL and psycopg is not None:
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT value FROM wqmss_settings WHERE key=%s", (key,))
+                row = cur.fetchone()
+                return row[0] if row else None
+    return DATA.get("settings", {}).get(key)
+
+
+def _save_setting(key, value):
+    if DATABASE_URL and psycopg is not None:
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO wqmss_settings(key, value) VALUES (%s,%s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+                    (key, value),
+                )
+    else:
+        DATA.setdefault("settings", {})[key] = value
+        save_data(DATA)
+
+
+def get_vapid_keys():
+    if webpush is None or Vapid is None:
+        return None, None
+    pub = os.environ.get("WQMSS_VAPID_PUBLIC_KEY", "").strip()
+    priv = os.environ.get("WQMSS_VAPID_PRIVATE_KEY", "").strip()
+    if pub and priv:
+        return pub, priv
+    try:
+        pub = _load_setting("vapid_public_key")
+        priv = _load_setting("vapid_private_key")
+        if pub and priv:
+            return pub, priv
+        v = Vapid()
+        v.generate_keys()
+        raw_pub = v.public_key.public_bytes(
+            serialization.Encoding.X962,
+            serialization.PublicFormat.UncompressedPoint,
+        )
+        pub = base64.urlsafe_b64encode(raw_pub).decode("ascii").rstrip("=")
+        priv = v.private_pem().decode("utf-8")
+        _save_setting("vapid_public_key", pub)
+        _save_setting("vapid_private_key", priv)
+        return pub, priv
+    except Exception as exc:
+        print(f"VAPID no disponible: {exc}", flush=True)
+        return None, None
+
+
+def get_push_subs_for_users(user_ids):
+    if not user_ids:
+        return []
+    if DATABASE_URL and psycopg is not None:
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT endpoint, p256dh, auth FROM wqmss_push_subs WHERE user_id=ANY(%s)",
+                    (list(user_ids),),
+                )
+                return [{"endpoint": r[0], "keys": {"p256dh": r[1], "auth": r[2]}} for r in cur.fetchall()]
+    return [
+        {"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}}
+        for s in DATA.get("pushSubs", [])
+        if s.get("userId") in user_ids
+    ]
+
+
+def remove_push_endpoint(endpoint):
+    if DATABASE_URL and psycopg is not None:
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM wqmss_push_subs WHERE endpoint=%s", (endpoint,))
+    else:
+        DATA["pushSubs"] = [s for s in DATA.get("pushSubs", []) if s.get("endpoint") != endpoint]
+        save_data(DATA)
+
+
+def dispatch_push_for_chat(chat_id, sender_id, title, body_text):
+    if webpush is None:
+        return
+    def _send():
+        try:
+            pub, priv = get_vapid_keys()
+            if not pub or not priv:
+                return
+            recipients = []
+            if DATABASE_URL and psycopg is not None:
+                with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT kind, user1_id, user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
+                        row = cur.fetchone()
+                        if not row:
+                            return
+                        if row[0] == "direct":
+                            other = row[2] if row[1] == sender_id else row[1]
+                            if other:
+                                recipients = [other]
+                        else:
+                            cur.execute("SELECT user_id FROM wqmss_chat_members WHERE chat_id=%s AND user_id<>%s", (chat_id, sender_id))
+                            recipients = [r[0] for r in cur.fetchall()]
+            else:
+                chat = next((c for c in DATA["chats"] if c["id"] == chat_id), None)
+                if chat:
+                    recipients = [m for m in chat["members"] if m != sender_id]
+            subs = get_push_subs_for_users(recipients)
+            payload = json.dumps({"title": title, "body": (body_text or "Te envió un archivo")[:120], "url": "/#chat", "tag": f"wqmss-{chat_id}"})
+            for sub in subs:
+                try:
+                    webpush(
+                        subscription_info=sub,
+                        data=payload,
+                        vapid_private_key=priv,
+                        vapid_claims={"sub": VAPID_SUBJECT},
+                        ttl=3600,
+                    )
+                except WebPushException as exc:
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    if status in (404, 410):
+                        remove_push_endpoint(sub["endpoint"])
+        except Exception:
+            pass
+    threading.Thread(target=_send, daemon=True).start()
 
 
 def hash_password(password, salt=None):
@@ -273,6 +414,18 @@ def init_database():
                         user_id INTEGER NOT NULL REFERENCES wqmss_users(id) ON DELETE CASCADE,
                         text TEXT NOT NULL,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    );
+                    CREATE TABLE IF NOT EXISTS wqmss_push_subs (
+                        id SERIAL PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES wqmss_users(id) ON DELETE CASCADE,
+                        endpoint TEXT NOT NULL UNIQUE,
+                        p256dh TEXT NOT NULL,
+                        auth TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    );
+                    CREATE TABLE IF NOT EXISTS wqmss_settings (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
                     );
                 """)
     except psycopg.OperationalError as exc:
@@ -895,6 +1048,21 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in ("/privacy", "/privacy.html"):
             self.send_file(BASE_DIR / "privacy.html", "text/html; charset=utf-8")
             return
+        if url.path in ("/descargar", "/download", "/download.html"):
+            self.send_file(BASE_DIR / "download.html", "text/html; charset=utf-8")
+            return
+        if url.path == "/wqmss.apk" and (BASE_DIR / "wqmss.apk").exists():
+            self.send_file(BASE_DIR / "wqmss.apk", "application/vnd.android.package-archive")
+            return
+        if url.path == "/api/app-info":
+            apk = APK_URL or ("/wqmss.apk" if (BASE_DIR / "wqmss.apk").exists() else "")
+            pub, _ = get_vapid_keys()
+            self.send_json(200, {"apkUrl": apk, "pushEnabled": bool(pub), "vapidPublicKey": pub or ""})
+            return
+        if url.path == "/api/push/public-key":
+            pub, _ = get_vapid_keys()
+            self.send_json(200, {"enabled": bool(pub), "publicKey": pub or ""})
+            return
         if url.path == "/api/tiktok/resolve":
             raw_url = parse_qs(url.query).get("url", [""])[0]
             try:
@@ -1438,6 +1606,40 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_json(200, item)
                 return
 
+            if url.path == "/api/push/subscribe":
+                sub = body.get("subscription") or {}
+                endpoint = str(sub.get("endpoint", "")).strip()
+                keys = sub.get("keys") or {}
+                p256dh = str(keys.get("p256dh", "")).strip()
+                auth = str(keys.get("auth", "")).strip()
+                if not endpoint or not p256dh or not auth:
+                    self.send_json(400, {"error": "Suscripción push inválida."})
+                    return
+                with lock:
+                    if DATABASE_URL and psycopg is not None:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute(
+                                    """INSERT INTO wqmss_push_subs(user_id, endpoint, p256dh, auth)
+                                       VALUES (%s,%s,%s,%s)
+                                       ON CONFLICT (endpoint) DO UPDATE SET user_id=EXCLUDED.user_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth""",
+                                    (auth_uid, endpoint, p256dh, auth),
+                                )
+                    else:
+                        DATA["pushSubs"] = [s for s in DATA.get("pushSubs", []) if s.get("endpoint") != endpoint]
+                        DATA["pushSubs"].append({"userId": auth_uid, "endpoint": endpoint, "p256dh": p256dh, "auth": auth})
+                        save_data(DATA)
+                self.send_json(200, {"ok": True})
+                return
+
+            if url.path == "/api/push/unsubscribe":
+                endpoint = str(body.get("endpoint", "")).strip()
+                if endpoint:
+                    with lock:
+                        remove_push_endpoint(endpoint)
+                self.send_json(200, {"ok": True})
+                return
+
             if url.path == "/api/account/delete":
                 password = str(body.get("password", ""))
                 if not password:
@@ -1782,6 +1984,8 @@ class Handler(BaseHTTPRequestHandler):
                         if err:
                             self.send_json(403, {"error": err})
                             return
+                        sender_prof = db_get_profile(auth_uid)
+                        dispatch_push_for_chat(chat_id, auth_uid, (sender_prof or {}).get("name", "WQMSS"), text)
                         self.send_json(200, msg)
                         return
                     chat = next((c for c in DATA["chats"] if c["id"] == chat_id), None)
@@ -1806,6 +2010,8 @@ class Handler(BaseHTTPRequestHandler):
                     DATA["nextMessage"] += 1
                     DATA["messages"].append(msg)
                     save_data(DATA)
+                    sender_u = next((u for u in DATA["users"] if u["id"] == auth_uid), None)
+                    dispatch_push_for_chat(chat_id, auth_uid, (sender_u or {}).get("name", "WQMSS"), text)
                     self.send_json(200, msg)
                 return
 

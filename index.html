@@ -333,7 +333,10 @@
         <div id="authError" class="error"></div>
         <div id="recoverySuccess" class="recovery-success hidden"></div>
       </form>
-      <a class="privacy-link" href="/privacy" target="_blank" rel="noopener">Política de Privacidad</a>
+      <div style="display:flex;justify-content:center;gap:16px;margin-top:14px">
+        <a class="privacy-link" style="margin:0" href="/descargar">📲 Descargar app</a>
+        <a class="privacy-link" style="margin:0" href="/privacy" target="_blank" rel="noopener">Privacidad</a>
+      </div>
     </div>
   </section>
 
@@ -463,10 +466,15 @@
               <div class="fun-zone"><h3>Banner del perfil</h3><div id="bannerRow" class="banner-row"></div></div>
               <div class="fun-zone"><h3>Tema</h3><div class="theme-row"><button type="button" data-theme="light" class="theme-light" title="Claro"></button><button type="button" data-theme="dark" class="theme-dark" title="Oscuro"></button><button type="button" data-theme="purple" class="theme-purple" title="Morado"></button></div></div>
               <div id="profileMessage" class="profile-message"></div>
+              <div class="fun-zone"><h3>Notificaciones push</h3><p style="font-size:12px;margin:0 0 8px">Recibe avisos de mensajes aunque la app esté cerrada (gratis).</p><button type="button" id="togglePushBtn" class="secondary" style="margin:0">🔔 Activar notificaciones push</button><div id="pushStatus" style="font-size:12px;color:var(--muted);text-align:center;margin-top:6px"></div></div>
               <button id="saveProfile" class="primary">Guardar perfil</button>
+              <a href="/descargar" class="secondary" style="display:grid;place-items:center;text-decoration:none">📲 Descargar app (Android / iPhone / PC)</a>
               <button id="profileLogout" type="button" class="logout-profile">Cerrar sesión</button>
               <button id="openDeleteAccount" type="button" class="delete-account-btn">Eliminar mi cuenta</button>
-              <a class="privacy-link" href="/privacy" target="_blank" rel="noopener">Política de Privacidad</a>
+              <div style="display:flex;justify-content:center;gap:16px;margin-top:14px">
+        <a class="privacy-link" style="margin:0" href="/descargar">📲 Descargar app</a>
+        <a class="privacy-link" style="margin:0" href="/privacy" target="_blank" rel="noopener">Privacidad</a>
+      </div>
             </div>
           </div>
         </section>
@@ -1276,8 +1284,55 @@
       if(!$("#chatView").classList.contains("hidden")){loadConversations();if(activeChat)loadMessages(true)}
     },2500);
 
-    if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
-    if(current?.token)showApp(); else if(current)clearSession();
+    // ---- Free Web Push (VAPID) ----
+    function urlBase64ToUint8Array(base64String){
+      const pad="=".repeat((4-base64String.length%4)%4);
+      const b64=(base64String+pad).replace(/-/g,"+").replace(/_/g,"/");
+      const raw=atob(b64);const arr=new Uint8Array(raw.length);
+      for(let i=0;i<raw.length;i++)arr[i]=raw.charCodeAt(i);
+      return arr;
+    }
+    async function refreshPushUi(){
+      const btn=$("#togglePushBtn"), st=$("#pushStatus");
+      if(!btn||!st)return;
+      if(!("serviceWorker" in navigator)||!("PushManager" in window)){btn.disabled=true;st.textContent="Tu navegador no soporta Web Push.";return}
+      try{
+        const info=await fetch("/api/push/public-key").then(r=>r.json());
+        if(!info.enabled){btn.disabled=true;st.textContent="Web Push aún no disponible en este servidor.";return}
+        const reg=await navigator.serviceWorker.ready;
+        const sub=await reg.pushManager.getSubscription();
+        btn.disabled=false;
+        if(sub){btn.textContent="🔕 Desactivar notificaciones push";st.textContent="Activas en este dispositivo."}
+        else{btn.textContent="🔔 Activar notificaciones push";st.textContent="Desactivadas en este dispositivo."}
+      }catch{st.textContent=""}
+    }
+    $("#togglePushBtn").onclick=async()=>{
+      const st=$("#pushStatus");
+      try{
+        const reg=await navigator.serviceWorker.ready;
+        const existing=await reg.pushManager.getSubscription();
+        if(existing){
+          await api("/api/push/unsubscribe",{method:"POST",body:JSON.stringify({endpoint:existing.endpoint})});
+          await existing.unsubscribe();
+          refreshPushUi();
+          return;
+        }
+        const perm=await Notification.requestPermission();
+        if(perm!=="granted"){st.textContent="Permiso de notificaciones denegado.";return}
+        const info=await fetch("/api/push/public-key").then(r=>r.json());
+        if(!info.enabled||!info.publicKey){st.textContent="Web Push no disponible.";return}
+        const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(info.publicKey)});
+        await api("/api/push/subscribe",{method:"POST",body:JSON.stringify({subscription:sub.toJSON()})});
+        refreshPushUi();
+      }catch(x){st.textContent=x.message||"Error activando notificaciones."}
+    };
+
+    if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").then(()=>refreshPushUi()).catch(()=>{});
+    if(current?.token){
+      showApp();
+      const h=location.hash.replace("#","");
+      if(["chat","explore","groups","profile","search","people"].includes(h))switchView(h);
+    }else if(current){clearSession()}
   </script>
 </body>
 </html>
