@@ -8,6 +8,53 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+TIKTOK_ALLOWED_HOSTS = {"tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"}
+
+
+def is_allowed_tiktok_url(raw_url):
+    try:
+        parsed = urlparse(raw_url)
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and (parsed.hostname or "").lower() in TIKTOK_ALLOWED_HOSTS
+
+
+class TikTokRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not is_allowed_tiktok_url(newurl):
+            raise ValueError("Redirección fuera de TikTok bloqueada")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def resolve_tiktok_url(raw_url):
+    raw_url = str(raw_url or "").strip()
+    if not is_allowed_tiktok_url(raw_url):
+        raise ValueError("Enlace de TikTok no válido")
+    final_url = raw_url
+    parsed = urlparse(raw_url)
+    if (parsed.hostname or "").lower() in ("vm.tiktok.com", "vt.tiktok.com") or "/t/" in parsed.path:
+        opener = build_opener(TikTokRedirectHandler())
+        req = Request(raw_url, method="GET", headers={"User-Agent": "Mozilla/5.0"})
+        with opener.open(req, timeout=6) as resp:
+            final_url = resp.geturl()
+    if not is_allowed_tiktok_url(final_url):
+        raise ValueError("Destino de TikTok no válido")
+    fp = urlparse(final_url)
+    vm = re.search(r"/@([a-zA-Z0-9._]+)/video/(\d+)", fp.path)
+    if vm:
+        user, video_id = vm.group(1), vm.group(2)
+        return {"type": "video", "user": user, "id": video_id, "url": f"https://www.tiktok.com/@{user}/video/{video_id}"}
+    vid_only = re.search(r"/video/(\d+)", fp.path)
+    if vid_only:
+        video_id = vid_only.group(1)
+        return {"type": "video", "user": "tiktok", "id": video_id, "url": f"https://www.tiktok.com/video/{video_id}"}
+    cm = re.search(r"/@([a-zA-Z0-9._]+)/?$", fp.path)
+    if cm:
+        user = cm.group(1)
+        return {"type": "creator", "user": user, "id": "", "url": f"https://www.tiktok.com/@{user}"}
+    raise ValueError("No se encontró un video ni perfil público en ese enlace")
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_FILE = Path(os.environ.get("WQMSS_DATA_FILE", str(BASE_DIR / "wqmss-data.json")))
@@ -613,6 +660,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/icon.svg":
             self.send_file(BASE_DIR / "icon.svg", "image/svg+xml")
+            return
+        if url.path == "/api/tiktok/resolve":
+            raw_url = parse_qs(url.query).get("url", [""])[0]
+            try:
+                self.send_json(200, resolve_tiktok_url(raw_url))
+            except ValueError as err:
+                self.send_json(400, {"error": str(err)})
+            except Exception:
+                self.send_json(502, {"error": "No se pudo resolver el enlace corto de TikTok."})
             return
         if url.path == "/api/users":
             with lock:
