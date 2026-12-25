@@ -1,4 +1,4 @@
-const CACHE = "wqmss-app-v3";
+const CACHE = "wqmss-app-v4";
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json", "/icon.svg"])));
   self.skipWaiting();
