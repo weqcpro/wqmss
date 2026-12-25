@@ -100,10 +100,43 @@ def init_database():
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS email TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS recovery_hash TEXT")
                 cur.execute("ALTER TABLE wqmss_users ADD COLUMN IF NOT EXISTS mood TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'direct'")
+                cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS name TEXT")
+                cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS avatar_url TEXT")
+                cur.execute("ALTER TABLE wqmss_chats ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES wqmss_users(id)")
+                cur.execute("ALTER TABLE wqmss_chats ALTER COLUMN user2_id DROP NOT NULL")
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS wqmss_chat_members (
+                        chat_id INTEGER NOT NULL REFERENCES wqmss_chats(id) ON DELETE CASCADE,
+                        user_id INTEGER NOT NULL REFERENCES wqmss_users(id) ON DELETE CASCADE,
+                        role TEXT NOT NULL DEFAULT 'member',
+                        joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY(chat_id, user_id)
+                    )
+                """)
+                cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES wqmss_messages(id)")
+                cur.execute("ALTER TABLE wqmss_messages ADD COLUMN IF NOT EXISTS reaction TEXT")
                 cur.execute("""
                     CREATE UNIQUE INDEX IF NOT EXISTS wqmss_users_email_unique
                     ON wqmss_users(lower(email))
                     WHERE email IS NOT NULL
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS wqmss_user_blocks (
+                        blocker_id INTEGER NOT NULL REFERENCES wqmss_users(id) ON DELETE CASCADE,
+                        blocked_id INTEGER NOT NULL REFERENCES wqmss_users(id) ON DELETE CASCADE,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY(blocker_id, blocked_id)
+                    )
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS wqmss_reports (
+                        id SERIAL PRIMARY KEY,
+                        reporter_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                        target_id INTEGER NOT NULL REFERENCES wqmss_users(id),
+                        reason TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
                 """)
     except psycopg.OperationalError as exc:
         print(f"Base de datos temporalmente no disponible: {exc}", flush=True)
@@ -199,7 +232,7 @@ def db_users():
             users = []
             now = datetime.now(timezone.utc)
             for row in cur.fetchall():
-                last_seen = row[5]
+                last_seen = row[6]
                 is_online = bool(row[5] and last_seen and (now - last_seen).total_seconds() < 90)
                 users.append({
                     "id": row[0],
@@ -266,6 +299,56 @@ def db_get_or_create_chat(user_id, other_id):
             return cur.fetchone()[0]
 
 
+def db_create_group(owner_id, name, avatar_url, member_ids):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO wqmss_chats(kind, name, avatar_url, created_by, user1_id)
+                VALUES ('group', %s, %s, %s, %s)
+                RETURNING id
+            """, (name[:60], avatar_url, owner_id, owner_id))
+            chat_id = cur.fetchone()[0]
+            cur.execute("""
+                INSERT INTO wqmss_chat_members(chat_id, user_id, role)
+                VALUES (%s,%s,'owner')
+                ON CONFLICT (chat_id,user_id) DO UPDATE SET role='owner'
+            """, (chat_id, owner_id))
+            for member_id in set(member_ids):
+                if member_id != owner_id:
+                    cur.execute("""
+                        INSERT INTO wqmss_chat_members(chat_id,user_id,role)
+                        VALUES (%s,%s,'member')
+                        ON CONFLICT (chat_id,user_id) DO NOTHING
+                    """, (chat_id, member_id))
+            return chat_id
+
+
+def db_group_add_member(chat_id, requester_id, member_id):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT role FROM wqmss_chat_members WHERE chat_id=%s AND user_id=%s", (chat_id, requester_id))
+            requester = cur.fetchone()
+            if not requester or requester[0] not in ("owner", "admin"):
+                return False
+            cur.execute("""
+                INSERT INTO wqmss_chat_members(chat_id,user_id,role)
+                VALUES (%s,%s,'member')
+                ON CONFLICT (chat_id,user_id) DO NOTHING
+            """, (chat_id, member_id))
+            return True
+
+
+def db_group_remove_member(chat_id, requester_id, member_id):
+    with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT role FROM wqmss_chat_members WHERE chat_id=%s AND user_id=%s", (chat_id, requester_id))
+            requester = cur.fetchone()
+            if not requester or requester[0] not in ("owner", "admin") or requester_id == member_id:
+                return False
+            cur.execute("DELETE FROM wqmss_chat_members WHERE chat_id=%s AND user_id=%s", (chat_id, member_id))
+            return True
+
+
 def presence_payload(is_online, last_seen):
     if is_online and last_seen:
         is_online = (datetime.now(timezone.utc) - last_seen).total_seconds() < 90
@@ -281,30 +364,44 @@ def db_conversations(user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT c.id,
-                       u.id,
-                       u.name,
-                       u.is_online,
-                       u.last_seen_at,
-                       (SELECT CASE
-                           WHEN text <> '' THEN text
-                           WHEN image_url IS NOT NULL THEN '📷 Imagen'
-                           ELSE ''
-                       END
-                       FROM wqmss_messages m WHERE m.chat_id=c.id ORDER BY m.id DESC LIMIT 1)
+                SELECT c.id, c.kind, c.name, c.avatar_url,
+                       u.id, u.name, u.is_online, u.last_seen_at,
+                       (SELECT CASE WHEN text<>'' THEN text WHEN image_url IS NOT NULL THEN '📷 Imagen' ELSE '' END
+                        FROM wqmss_messages m WHERE m.chat_id=c.id ORDER BY m.id DESC LIMIT 1)
                 FROM wqmss_chats c
-                JOIN wqmss_users u ON u.id = CASE WHEN c.user1_id=%s THEN c.user2_id ELSE c.user1_id END
-                WHERE c.user1_id=%s OR c.user2_id=%s
+                LEFT JOIN wqmss_users u
+                  ON c.kind='direct'
+                 AND u.id=CASE WHEN c.user1_id=%s THEN c.user2_id ELSE c.user1_id END
+                WHERE c.kind='direct' AND (c.user1_id=%s OR c.user2_id=%s)
+                   OR c.kind='group' AND EXISTS (
+                       SELECT 1 FROM wqmss_chat_members cm
+                       WHERE cm.chat_id=c.id AND cm.user_id=%s
+                   )
                 ORDER BY c.id DESC
-            """, (user_id, user_id, user_id))
+            """, (user_id, user_id, user_id, user_id))
             conversations = []
             for row in cur.fetchall():
-                presence = presence_payload(row[3], row[4])
+                kind = row[1]
+                if kind == "group":
+                    presence = {"isOnline": False, "lastSeenAt": None}
+                    conversations.append({
+                        "id": row[0],
+                        "kind": "group",
+                        "otherId": None,
+                        "otherName": row[2] or "Grupo",
+                        "avatarUrl": row[3],
+                        "lastMessage": row[8] or "",
+                        **presence
+                    })
+                    continue
+                presence = presence_payload(row[6], row[7])
                 conversations.append({
                     "id": row[0],
-                    "otherId": row[1],
-                    "otherName": row[2],
-                    "lastMessage": row[5] or "",
+                    "kind": "direct",
+                    "otherId": row[4],
+                    "otherName": row[5] or "Usuario",
+                    "avatarUrl": None,
+                    "lastMessage": row[8] or "",
                     **presence
                 })
             return conversations
@@ -313,10 +410,18 @@ def db_conversations(user_id):
 def db_chat_messages(chat_id, user_id):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT user1_id, user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
+            cur.execute("SELECT kind, name, avatar_url, user1_id, user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
             row = cur.fetchone()
-            if not row or user_id not in row:
+            if not row:
                 return None
+            kind = row[0]
+            if kind == "direct":
+                if user_id not in (row[3], row[4]):
+                    return None
+            else:
+                cur.execute("SELECT 1 FROM wqmss_chat_members WHERE chat_id=%s AND user_id=%s", (chat_id, user_id))
+                if not cur.fetchone():
+                    return None
             cur.execute("""
                 UPDATE wqmss_messages
                 SET delivered_at=COALESCE(delivered_at, now()),
@@ -324,7 +429,7 @@ def db_chat_messages(chat_id, user_id):
                 WHERE chat_id=%s AND sender_id<>%s
             """, (chat_id, user_id))
             cur.execute("""
-                SELECT id, sender_id, text, image_url, delivered_at, read_at, created_at
+                SELECT id, sender_id, text, image_url, delivered_at, read_at, reply_to_id, reaction, created_at
                 FROM wqmss_messages
                 WHERE chat_id=%s
                 ORDER BY id
@@ -336,9 +441,32 @@ def db_chat_messages(chat_id, user_id):
                 "imageUrl": r[3],
                 "deliveredAt": r[4].isoformat() if r[4] else None,
                 "readAt": r[5].isoformat() if r[5] else None,
-                "createdAt": r[6].isoformat()
+                "replyToId": r[6],
+                "reaction": r[7],
+                "createdAt": r[8].isoformat()
             } for r in cur.fetchall()]
-            other_id = row[1] if row[0] == user_id else row[0]
+            if kind == "group":
+                cur.execute("""
+                    SELECT id, name, avatar_url
+                    FROM wqmss_users
+                    WHERE id=ANY(SELECT user_id FROM wqmss_chat_members WHERE chat_id=%s)
+                """, (chat_id,))
+                members = [{"id": r[0], "name": r[1], "avatarUrl": r[2]} for r in cur.fetchall()]
+                sender_ids = {m["senderId"] for m in messages}
+                cur.execute("SELECT id,name,avatar_url FROM wqmss_users WHERE id=ANY(%s)", (list(sender_ids),))
+                sender_names = {r[0]: {"name": r[1], "avatarUrl": r[2]} for r in cur.fetchall()}
+                for message in messages:
+                    message["senderName"] = sender_names.get(message["senderId"], {}).get("name", "Usuario")
+                return {
+                    "kind": "group",
+                    "otherName": row[1] or "Grupo",
+                    "avatarUrl": row[2],
+                    "members": members,
+                    "messages": messages,
+                    "isOnline": False,
+                    "lastSeenAt": None
+                }
+            other_id = row[4] if row[3] == user_id else row[3]
             cur.execute("SELECT name, is_online, last_seen_at FROM wqmss_users WHERE id=%s", (other_id,))
             other = cur.fetchone()
             presence = presence_payload(other[1], other[2]) if other else {"isOnline": False, "lastSeenAt": None}
@@ -349,26 +477,35 @@ def db_chat_messages(chat_id, user_id):
             }
 
 
-def db_add_message(chat_id, user_id, text, image_url=None):
+def db_add_message(chat_id, user_id, text, image_url=None, reply_to_id=None, reaction=None):
     with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT user1_id, user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
+            cur.execute("SELECT kind,user1_id,user2_id FROM wqmss_chats WHERE id=%s", (chat_id,))
             row = cur.fetchone()
-            if not row or user_id not in row:
+            if not row:
                 return None
+            if row[0] == "direct":
+                if user_id not in (row[1], row[2]):
+                    return None
+                recipient_id = row[2] if row[1] == user_id else row[1]
+            else:
+                cur.execute("SELECT 1 FROM wqmss_chat_members WHERE chat_id=%s AND user_id=%s", (chat_id, user_id))
+                if not cur.fetchone():
+                    return None
+                recipient_id = None
             cur.execute(
-                "INSERT INTO wqmss_messages(chat_id, sender_id, text, image_url) VALUES (%s,%s,%s,%s) RETURNING id, sender_id, text, image_url, created_at",
-                (chat_id, user_id, text[:500], image_url),
+                "INSERT INTO wqmss_messages(chat_id, sender_id, text, image_url, reply_to_id, reaction) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id, sender_id, text, image_url, reply_to_id, reaction, created_at",
+                (chat_id, user_id, text[:500], image_url, reply_to_id, reaction),
             )
             r = cur.fetchone()
-            recipient_id = row[1] if row[0] == user_id else row[0]
-            cur.execute("SELECT is_online, last_seen_at FROM wqmss_users WHERE id=%s", (recipient_id,))
-            recipient = cur.fetchone()
-            recipient_online = bool(recipient and recipient[0] and recipient[1])
-            if recipient_online:
-                recipient_online = (datetime.now(timezone.utc) - recipient[1]).total_seconds() < 90
-            if recipient_online:
-                cur.execute("UPDATE wqmss_messages SET delivered_at=now() WHERE id=%s", (r[0],))
+            if recipient_id:
+                cur.execute("SELECT is_online, last_seen_at FROM wqmss_users WHERE id=%s", (recipient_id,))
+                recipient = cur.fetchone()
+                recipient_online = bool(recipient and recipient[0] and recipient[1])
+                if recipient_online:
+                    recipient_online = (datetime.now(timezone.utc) - recipient[1]).total_seconds() < 90
+                if recipient_online:
+                    cur.execute("UPDATE wqmss_messages SET delivered_at=now() WHERE id=%s", (r[0],))
             cur.execute("SELECT delivered_at, read_at FROM wqmss_messages WHERE id=%s", (r[0],))
             status_row = cur.fetchone()
             return {
@@ -377,9 +514,11 @@ def db_add_message(chat_id, user_id, text, image_url=None):
                 "senderId": r[1],
                 "text": r[2],
                 "imageUrl": r[3],
+                "replyToId": r[4],
+                "reaction": r[5],
                 "deliveredAt": status_row[0].isoformat() if status_row[0] else None,
                 "readAt": status_row[1].isoformat() if status_row[1] else None,
-                "createdAt": r[4].isoformat()
+                "createdAt": r[6].isoformat()
             }
 
 
@@ -493,6 +632,52 @@ class Handler(BaseHTTPRequestHandler):
                 user = next((u for u in DATA["users"] if u["id"] == user_id), None)
                 self.send_json(200, user if user else {"isOnline": False, "lastSeenAt": None})
             return
+        if url.path == "/api/groups/member":
+            chat_id = int(body["chatId"])
+            requester_id = int(body["requesterId"])
+            member_id = int(body["memberId"])
+            action = str(body.get("action", "add"))
+            if DATABASE_URL:
+                ok = db_group_remove_member(chat_id, requester_id, member_id) if action == "remove" else db_group_add_member(chat_id, requester_id, member_id)
+                self.send_json(200, {"ok": ok})
+                return
+            chat = next((c for c in DATA["chats"] if c["id"] == chat_id), None)
+            if not chat or requester_id not in chat.get("members", []):
+                self.send_json(403, {"error": "Sin permisos"})
+                return
+            if action == "remove":
+                chat["members"] = [member for member in chat["members"] if member != member_id]
+            elif member_id not in chat["members"]:
+                chat["members"].append(member_id)
+            save_data(DATA)
+            self.send_json(200, {"ok": True})
+            return
+        if url.path == "/api/block":
+            blocker_id = int(body["blockerId"])
+            blocked_id = int(body["blockedId"])
+            if DATABASE_URL:
+                with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("INSERT INTO wqmss_user_blocks(blocker_id,blocked_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (blocker_id, blocked_id))
+                self.send_json(200, {"ok": True})
+                return
+            self.send_json(200, {"ok": True})
+            return
+        if url.path == "/api/report":
+            reporter_id = int(body["reporterId"])
+            target_id = int(body["targetId"])
+            reason = str(body.get("reason", "")).strip()[:500]
+            if not reason:
+                self.send_json(400, {"error": "Escribe el motivo."})
+                return
+            if DATABASE_URL:
+                with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("INSERT INTO wqmss_reports(reporter_id,target_id,reason) VALUES (%s,%s,%s)", (reporter_id, target_id, reason))
+                self.send_json(200, {"ok": True})
+                return
+            self.send_json(200, {"ok": True})
+            return
         if url.path == "/api/profile":
             user_id = int(parse_qs(url.query).get("userId", ["0"])[0])
             if DATABASE_URL:
@@ -577,6 +762,17 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         try:
             body = self.read_json()
+            if url.path == "/api/groups/create":
+                owner_id=int(body["ownerId"]);name=str(body.get("name","")).strip();member_ids=[int(x) for x in body.get("memberIds",[])];avatar_url=str(body.get("avatarUrl","")).strip()
+                if len(name)<2:self.send_json(400,{"error":"Escribe un nombre para el grupo."});return
+                if DATABASE_URL:
+                    chat_id=db_create_group(owner_id,name,avatar_url or None,member_ids)
+                    self.send_json(200,{"id":chat_id,"name":name})
+                    return
+                chat_id=DATA["nextChat"];DATA["nextChat"]+=1
+                DATA["chats"].append({"id":chat_id,"kind":"group","members":[owner_id]+member_ids,"name":name,"avatarUrl":avatar_url or None})
+                save_data(DATA);self.send_json(200,{"id":chat_id,"name":name})
+                return
             if url.path == "/api/register":
                 name = str(body.get("name", "")).strip()
                 password = str(body.get("password", ""))
@@ -713,6 +909,43 @@ class Handler(BaseHTTPRequestHandler):
                         save_data(DATA)
                         self.send_json(200, {"isOnline": user["isOnline"], "lastSeenAt": user["lastSeenAt"]})
                 return
+            if url.path == "/api/groups":
+                owner_id=int(body["ownerId"]);name=str(body.get("name","")).strip();member_ids=[int(x) for x in body.get("memberIds",[])];avatar_url=str(body.get("avatarUrl","")).strip()
+                if len(name)<2:self.send_json(400,{"error":"Escribe un nombre para el grupo."});return
+                if DATABASE_URL:
+                    chat_id=db_create_group(owner_id,name,avatar_url or None,member_ids)
+                    self.send_json(200,{"id":chat_id,"name":name})
+                    return
+                chat_id=DATA["nextChat"];DATA["nextChat"]+=1
+                DATA["chats"].append({"id":chat_id,"kind":"group","members":[owner_id]+member_ids,"name":name,"avatarUrl":avatar_url or None})
+                save_data(DATA);self.send_json(200,{"id":chat_id,"name":name})
+                return
+            if url.path == "/api/groups/member":
+                chat_id=int(body["chatId"]);requester_id=int(body["requesterId"]);member_id=int(body["memberId"]);action=str(body.get("action","add"))
+                if DATABASE_URL:
+                    ok=db_group_remove_member(chat_id,requester_id,member_id) if action=="remove" else db_group_add_member(chat_id,requester_id,member_id)
+                    self.send_json(200,{"ok":ok});return
+                chat=next((c for c in DATA["chats"] if c["id"]==chat_id),None)
+                if not chat or requester_id not in chat.get("members",[]):self.send_json(403,{"error":"Sin permisos"});return
+                if action=="remove":chat["members"]=[x for x in chat["members"] if x!=member_id]
+                elif member_id not in chat["members"]:chat["members"].append(member_id)
+                save_data(DATA);self.send_json(200,{"ok":True})
+                return
+            if url.path == "/api/block":
+                blocker_id=int(body["blockerId"]);blocked_id=int(body["blockedId"])
+                if DATABASE_URL:
+                    with psycopg.connect(DATABASE_URL,sslmode="require") as conn:
+                        with conn.cursor() as cur:
+                            cur.execute("INSERT INTO wqmss_user_blocks(blocker_id,blocked_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",(blocker_id,blocked_id))
+                self.send_json(200,{"ok":True});return
+            if url.path == "/api/report":
+                reporter_id=int(body["reporterId"]);target_id=int(body["targetId"]);reason=str(body.get("reason","")).strip()
+                if not reason:self.send_json(400,{"error":"Escribe el motivo."});return
+                if DATABASE_URL:
+                    with psycopg.connect(DATABASE_URL,sslmode="require") as conn:
+                        with conn.cursor() as cur:
+                            cur.execute("INSERT INTO wqmss_reports(reporter_id,target_id,reason) VALUES (%s,%s,%s)",(reporter_id,target_id,reason))
+                self.send_json(200,{"ok":True});return
             if url.path == "/api/profile":
                 user_id = int(body["userId"])
                 name = str(body.get("name", "")).strip()
@@ -768,10 +1001,44 @@ class Handler(BaseHTTPRequestHandler):
                 user_id = int(body["userId"])
                 text = str(body.get("text", "")).strip()
                 image_url = str(body.get("imageUrl", "")).strip()
+                reply_to_id = body.get("replyToId")
+                reaction_value = body.get("reaction")
+                reaction = str(reaction_value).strip() if reaction_value is not None else ""
+                try:
+                    reply_to_id = int(reply_to_id) if reply_to_id not in (None, "") else None
+                except (TypeError, ValueError):
+                    reply_to_id = None
+                react_to_id = body.get("reactToId")
+                if react_to_id not in (None, ""):
+                    try:
+                        react_to_id = int(react_to_id)
+                    except (TypeError, ValueError):
+                        react_to_id = None
+                if react_to_id:
+                    if DATABASE_URL:
+                        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("UPDATE wqmss_messages SET reaction=%s WHERE id=%s AND chat_id=%s RETURNING id", (reaction or "❤️", react_to_id, chat_id))
+                                if not cur.fetchone():
+                                    self.send_json(404, {"error": "Mensaje no encontrado"})
+                                    return
+                        self.send_json(200, {"ok": True})
+                        return
+                    else:
+                        chat = next((c for c in DATA["chats"] if c["id"] == chat_id), None)
+                        if chat and user_id in chat["members"]:
+                            message = next((m for m in DATA["messages"] if m["id"] == react_to_id and m["chatId"] == chat_id), None)
+                            if message:
+                                message["reaction"] = reaction or "❤️"
+                                save_data(DATA)
+                                self.send_json(200, {"ok": True})
+                                return
+                        self.send_json(404, {"error": "Mensaje no encontrado"})
+                        return
                 if not text and not image_url:
                     self.send_json(400, {"error": "El mensaje está vacío"})
                     return
-                if image_url and not image_url.startswith("data:image/"):
+                if image_url and not (image_url.startswith("data:image/") or image_url.startswith("data:video/") or image_url.startswith("data:audio/")):
                     self.send_json(400, {"error": "Formato de imagen no válido"})
                     return
                 if len(image_url) > 3500000:
@@ -779,7 +1046,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 with lock:
                     if DATABASE_URL:
-                        message = db_add_message(chat_id, user_id, text, image_url or None)
+                        message = db_add_message(chat_id, user_id, text, image_url or None, reply_to_id, reaction or None)
                         if not message:
                             self.send_json(403, {"error": "Sin acceso a esta conversación"})
                             return
@@ -797,6 +1064,8 @@ class Handler(BaseHTTPRequestHandler):
                         "senderId": user_id,
                         "text": text[:500],
                         "imageUrl": image_url or None,
+                        "replyToId": reply_to_id,
+                        "reaction": reaction or None,
                         "deliveredAt": None,
                         "readAt": None,
                         "createdAt": datetime.now(timezone.utc).isoformat()
