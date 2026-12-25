@@ -688,52 +688,6 @@ class Handler(BaseHTTPRequestHandler):
                 user = next((u for u in DATA["users"] if u["id"] == user_id), None)
                 self.send_json(200, user if user else {"isOnline": False, "lastSeenAt": None})
             return
-        if url.path == "/api/groups/member":
-            chat_id = int(body["chatId"])
-            requester_id = int(body["requesterId"])
-            member_id = int(body["memberId"])
-            action = str(body.get("action", "add"))
-            if DATABASE_URL:
-                ok = db_group_remove_member(chat_id, requester_id, member_id) if action == "remove" else db_group_add_member(chat_id, requester_id, member_id)
-                self.send_json(200, {"ok": ok})
-                return
-            chat = next((c for c in DATA["chats"] if c["id"] == chat_id), None)
-            if not chat or requester_id not in chat.get("members", []):
-                self.send_json(403, {"error": "Sin permisos"})
-                return
-            if action == "remove":
-                chat["members"] = [member for member in chat["members"] if member != member_id]
-            elif member_id not in chat["members"]:
-                chat["members"].append(member_id)
-            save_data(DATA)
-            self.send_json(200, {"ok": True})
-            return
-        if url.path == "/api/block":
-            blocker_id = int(body["blockerId"])
-            blocked_id = int(body["blockedId"])
-            if DATABASE_URL:
-                with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
-                    with conn.cursor() as cur:
-                        cur.execute("INSERT INTO wqmss_user_blocks(blocker_id,blocked_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (blocker_id, blocked_id))
-                self.send_json(200, {"ok": True})
-                return
-            self.send_json(200, {"ok": True})
-            return
-        if url.path == "/api/report":
-            reporter_id = int(body["reporterId"])
-            target_id = int(body["targetId"])
-            reason = str(body.get("reason", "")).strip()[:500]
-            if not reason:
-                self.send_json(400, {"error": "Escribe el motivo."})
-                return
-            if DATABASE_URL:
-                with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
-                    with conn.cursor() as cur:
-                        cur.execute("INSERT INTO wqmss_reports(reporter_id,target_id,reason) VALUES (%s,%s,%s)", (reporter_id, target_id, reason))
-                self.send_json(200, {"ok": True})
-                return
-            self.send_json(200, {"ok": True})
-            return
         if url.path == "/api/profile":
             user_id = int(parse_qs(url.query).get("userId", ["0"])[0])
             if DATABASE_URL:
